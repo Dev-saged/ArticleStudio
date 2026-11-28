@@ -4,6 +4,7 @@ import com.sajed.articlestudio.data.GenSettings
 import com.sajed.articlestudio.data.GitHubSettings
 import com.sajed.articlestudio.data.ReviewDao
 import com.sajed.articlestudio.data.ReviewEntity
+import com.sajed.articlestudio.social.Platforms
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import javax.inject.Inject
@@ -19,6 +20,16 @@ class BackupFile(
     val activeSite: String = "",
     val sites: List<SiteConfig> = emptyList(),
     val reviews: List<ReviewBackup> = emptyList(),
+    val accounts: List<AccountBackup> = emptyList(),
+    val shareGaps: Map<String, Int> = emptyMap(),
+    val backfill: Boolean = true,
+)
+
+/** حساب منصة بلا أسرار: الرموز والجلسات لا تُنسخ أبداً، فيعود الحساب بعد الاستعادة بحاجة دخول أو رمز. */
+@Serializable
+class AccountBackup(
+    val id: String, val platform: String, val label: String, val enabled: Boolean, val dailyCap: Int, val gapMin: Int,
+    val winFrom: Int, val winTo: Int, val siteIds: String = "", val extra: String = "{}", val createdAt: Long = 0,
 )
 
 @Serializable
@@ -33,6 +44,7 @@ class ReviewBackup(
 class BackupManager @Inject constructor(
     private val sites: SiteStore, private val gen: GenSettings, private val gh: GitHubSettings,
     private val reviews: ReviewDao, private val client: GitHubClient,
+    private val social: com.sajed.articlestudio.data.SocialDao, private val share: com.sajed.articlestudio.social.ShareStore,
 ) {
     companion object {
         const val BRANCH = "app-backup"
@@ -49,12 +61,14 @@ class BackupManager @Inject constructor(
         savedAt = now, parallel = gen.parallel.value, ghRepo = gh.repo, ghBranch = gh.branch, activeSite = sites.activeId.value,
         sites = sites.sites.value,
         reviews = reviews.all().map { ReviewBackup(it.siteId, it.title, it.remoteUrl, it.publishedAt, it.words, it.provider, it.auto, it.metrics, it.flags, it.rating, it.tags, it.notes, it.reviewedAt) },
+        accounts = social.accounts().map { AccountBackup(it.id, it.platform, it.label, it.enabled, it.dailyCap, it.gapMin, it.winFrom, it.winTo, it.siteIds, it.extra, it.createdAt) },
+        shareGaps = share.gaps.value, backfill = share.backfill.value,
     )
 
     suspend fun push(): String {
         val b = snapshot()
-        client.putText(gh.repo, BRANCH, PATH, encode(b), "backup: ${b.sites.size} sites, ${b.reviews.size} reviews")
-        return "حُفظت ${b.sites.size} مواقع و${b.reviews.size} مراجعة في ${gh.repo}"
+        client.putText(gh.repo, BRANCH, PATH, encode(b), "backup: ${b.sites.size} sites, ${b.reviews.size} reviews, ${b.accounts.size} accounts")
+        return "حُفظت ${b.sites.size} مواقع و${b.reviews.size} مراجعة و${b.accounts.size} حسابات (بلا أسرار) في ${gh.repo}"
     }
 
     /** يدمج النسخة مع الموجود: المواقع تُحدَّث بالمعرّف، والمراجعات المكررة (موقع+عنوان) تُتخطّى. */
@@ -74,6 +88,16 @@ class BackupManager @Inject constructor(
             ))
             if (id > 0) added++
         }
-        return "استُعيدت ${b.sites.size} مواقع و$added مراجعة"
+        val existing = social.accounts().map { it.id }.toHashSet()
+        var accs = 0
+        b.accounts.filter { it.id !in existing }.forEach { a ->
+            val web = Platforms.of(a.platform)?.isWeb != false
+            social.upsertAccount(com.sajed.articlestudio.data.SocialAccountEntity(a.id, a.platform, a.label, a.enabled, a.dailyCap, a.gapMin, a.winFrom, a.winTo, a.siteIds,
+                "needs_login", if (web) "استُعيد من النسخة: سجّل الدخول" else "استُعيد من النسخة: أدخل الرمز من جديد", 0, a.extra, a.createdAt))
+            accs++
+        }
+        b.shareGaps.forEach { (p, m) -> share.setGap(p, m) }
+        share.setBackfill(b.backfill)
+        return "استُعيدت ${b.sites.size} مواقع و$added مراجعة و$accs حسابات" + if (accs > 0) " (تحتاج دخولاً أو رمزاً)" else ""
     }
 }

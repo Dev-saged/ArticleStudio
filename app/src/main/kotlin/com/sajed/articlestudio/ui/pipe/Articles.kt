@@ -222,7 +222,7 @@ private fun ArticleDetail(a: ArticleRow, vm: ArticleHubViewModel, base: Articles
         Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             when { url != null -> PTag("منشور", Tone.Ok); a.status == "exported" -> PTag("صُدّر ولم يُنشر", Tone.Gold); else -> QualityTag(a) }
             if (a.words > 0) PTag("${(a.words).toString().ltr()} كلمة")
-            if (a.quality > 0) PTag("جودة ${(a.quality).toString().ltr()}%", Tone.Gold)
+            if (a.quality > 0 && (url != null || a.status == "exported")) PTag("جودة ${(a.quality).toString().ltr()}%", Tone.Gold)
             if (a.provider.isNotBlank()) PTag(a.provider)
         }
         if (a.status == "failed" || (a.status == "ready" && a.error.isNotBlank())) Text(a.error, style = MaterialTheme.typography.bodySmall, color = if (a.status == "failed") c.red else c.goldText)

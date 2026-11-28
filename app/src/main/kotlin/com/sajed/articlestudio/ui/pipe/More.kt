@@ -29,6 +29,10 @@ fun MoreScreen(pipe: PipeViewModel, isDark: Boolean, onToggleTheme: () -> Unit, 
     val sites by pipe.sites.sites.collectAsStateWithLifecycle()
     val msg by social.msg.collectAsStateWithLifecycle()
     val busy by social.busy.collectAsStateWithLifecycle()
+    val diagMsg by pipe.diagMsg.collectAsStateWithLifecycle()
+    val bgOk by pipe.bgOk.collectAsStateWithLifecycle()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { pipe.checkBackground(ctx); onPauseOrDispose {} }
     val c = AppTheme.colors
     @Composable fun item(icon: ImageVector, t: String, s: String, onClick: () -> Unit, trail: (@Composable () -> Unit)? = null) =
         PRow(t, s, onClick, lead = { PLogo(icon, size = 34.dp) }, trail = trail)
@@ -55,7 +59,7 @@ fun MoreScreen(pipe: PipeViewModel, isDark: Boolean, onToggleTheme: () -> Unit, 
         item {
             PGroup {
                 item(Icons.Share, "المنصات والحسابات", "الربط والجلسات وقواعد النشر", { go("platforms") }); PDivider()
-                item(Icons.Refresh, "تحديث وصفات النشر", "من social/recipes.json على فرع app-backup", { if (!busy) social.updateRecipes() }); PDivider()
+                item(Icons.Refresh, "تحديث وصفات النشر", "من ${"social/recipes.json".ltr()} على فرع ${"app-backup".ltr()}", { if (!busy) social.updateRecipes() }); PDivider()
                 item(Icons.Close, "العودة للوصفات المضمّنة", "إن تعطلت وصفة محدّثة", { social.resetRecipes() })
             }
         }
@@ -64,7 +68,9 @@ fun MoreScreen(pipe: PipeViewModel, isDark: Boolean, onToggleTheme: () -> Unit, 
         item {
             PGroup {
                 PRow("الوضع الداكن", if (isDark) "مفعّل" else "متوقف", lead = { PLogo(Icons.Moon, size = 34.dp) }, trail = { PToggle(isDark) { onToggleTheme() } }, chevron = false); PDivider()
-                item(Icons.Shield, "الفحص الذاتي", "اختبار الأنظمة والمزودين والنشر", { go("test") })
+                item(Icons.Shield, "الفحص الذاتي", "اختبار الأنظمة والمزودين والنشر", { go("test") }); PDivider()
+                item(Icons.Cloud, "تقارير الأعطال", diagMsg.ifEmpty { "تُرفع تلقائياً إلى GitHub · المعلّق الآن ${pipe.diag.pending.toString().ltr()}" }, { pipe.flushDiag() }); PDivider()
+                item(Icons.Clock, "العمل في الخلفية", if (bgOk) "مسموح: النشر المجدول يعمل في وقته" else "مقيّد بتوفير البطارية: اضغط للسماح", { Background.request(ctx) }, trail = { if (!bgOk) PTag("مقيّد", Tone.Red) else PTag("مسموح", Tone.Ok) })
             }
         }
     }

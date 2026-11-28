@@ -403,6 +403,33 @@ class ShareTest {
         assertEquals(0, store.publishAll("instagram", 1))
     }
 
+    // الفحص اليومي للجلسات
+    @Test fun sessionWatchFlagsBrokenAccountsOnceAndIgnoresNetworkErrors() = runBlocking {
+        val ok = account("telegram"); val bad = store.addAccount("bluesky", "بلو", mapOf("handle" to "h"), "p").also { db.social().markOk(it, 1) }
+        val flaky = store.addAccount("x", "إكس", emptyMap(), "").also { db.social().markOk(it, 1) }
+        val w = SessionWatch(db.social(), WebSessionPublisher(WebAutomator(ApplicationProvider.getApplicationContext(), secrets), RecipeStore(ApplicationProvider.getApplicationContext())),
+            TelegramPublisher(OkHttpClient(), secrets), BlueskyPublisher(OkHttpClient(), secrets), ShareNotifier(ApplicationProvider.getApplicationContext()))
+        w.publisherFor = { a -> object : SocialPublisher {
+            override suspend fun check(acc: SocialAccountEntity) = when (acc.id) { bad -> throw ShareException("login_required", "انتهت"); flaky -> throw java.io.IOException("net"); else -> "ok" }
+            override suspend fun share(acc: SocialAccountEntity, post: Post) = ShareResult()
+        } }
+        assertEquals(listOf(bad), w.run(now = 10).map { it.id })
+        assertEquals("needs_login", db.social().account(bad)!!.status)
+        assertEquals("ok", db.social().account(flaky)!!.status)
+        assertEquals("ok", db.social().account(ok)!!.status)
+        assertTrue(w.run(now = 20).isEmpty())
+    }
+
+    @Test fun failureHookReportsUiChangesForDiagnostics() = runBlocking {
+        account(); val art = article(); store.enqueue(art, "default", url, "ع", null, PubState.Live, now = 0, r = Random(1))
+        val seen = ArrayList<String>()
+        val r = ShareRunner(db.social(), db.articles(), object : HookSource { override suspend fun hooks(title: String, desc: String, labels: List<String>) = emptyList<String>() },
+            { FakePub { throw ShareException("ui_changed", "لا زر", diag = "buttons") } }, ShareNotifier(ApplicationProvider.getApplicationContext()), RunBus(), FakeMedia()) { p, e, _ -> seen += "$p:${e.code}:${e.diag}" }
+        r.zone = ZoneId.of("UTC"); r.pauseBetweenMs = { 0 }
+        r.tick(10 * 60_000L)
+        assertEquals(listOf("telegram:ui_changed:buttons"), seen)
+    }
+
     // الوصفات
     @Test fun bundledRecipesAreValidAndRemoteOnesAreRestrictedToKnownOps() {
         val f = listOf(File("src/main/assets/social/recipes.json"), File("app/src/main/assets/social/recipes.json")).first { it.exists() }

@@ -65,6 +65,7 @@ class ShareNotifier @Inject constructor(@ApplicationContext private val ctx: Con
 class ShareRunner(
     private val dao: SocialDao, private val arts: ArticleDao, private val hooks: HookSource,
     private val publisherFor: (SocialAccountEntity) -> SocialPublisher, private val notifier: ShareNotifier, private val bus: RunBus, private val media: MediaSource,
+    private val onFailure: (platform: String, e: ShareException, title: String) -> Unit = { _, _, _ -> },
 ) {
     private val lock = Mutex()
     var zone: ZoneId = ZoneId.systemDefault()
@@ -118,6 +119,7 @@ class ShareRunner(
             dao.updateJob(running.copy(status = "needs_you", error = "أُوقفت المهمة أثناء الإرسال؛ تحقق من الحساب"))
             throw e
         } catch (e: ShareException) {
+            if (e.code == "ui_changed" || e.code == "login_required" || !e.retry) runCatching { onFailure(spec.id, e, j.title) }
             when {
                 e.code == "login_required" -> {
                     dao.setStatus(acc.id, "needs_login", e.message.orEmpty())

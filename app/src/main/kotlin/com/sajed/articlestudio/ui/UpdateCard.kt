@@ -56,7 +56,7 @@ fun UpdateCard(updater: Updater, showCurrent: Boolean = false) {
                         Text("إصدار جديد ${i.version.ltr()}", style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.weight(1f))
                         if (i.size > 0) Text("${(i.size / 1_048_576).toString().ltr()} MB", style = MaterialTheme.typography.labelMedium, color = c.muted)
                     }
-                    if (i.notes.isNotEmpty() && u.phase == UpdatePhase.Available) Text(i.notes.lines().filter { it.isNotBlank() }.take(6).joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    if (i.notes.isNotEmpty() && u.phase == UpdatePhase.Available) Text(i.notes.lines().filter { it.isNotBlank() && !it.startsWith("#") && !it.startsWith("v") }.take(3).joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     when (u.phase) {
                         UpdatePhase.Available -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             UpdateAction("تنزيل وتثبيت", Icons.Export) { updater.download() }
