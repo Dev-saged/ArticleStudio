@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,7 +26,8 @@ import java.time.Instant
 /** code: login_required | network | rate | rejected | ui_changed | timeout. retry = يستحق إعادة المحاولة. */
 class ShareException(val code: String, message: String, val retry: Boolean = false, val diag: String = "") : Exception(message)
 
-class ShareResult(val postUrl: String = "")
+/** ref: معرّف المنشور لدى المنصة لقياس تفاعله لاحقاً (at-uri في بلوسكي). */
+class ShareResult(val postUrl: String = "", val ref: String = "")
 
 /** text = النص الكامل مع الرابط؛ hook = الصياغة وحدها (لنوافذ المشاركة التي تضيف الرابط بنفسها). */
 class Post(val text: String, val hook: String, val url: String, val image: java.io.File? = null)
@@ -92,8 +94,17 @@ class TelegramPublisher(private val http: OkHttpClient, private val secrets: Sec
     override suspend fun share(acc: SocialAccountEntity, post: Post): ShareResult {
         val text = post.text
         val chat = extraOf(acc).s("chat").ifBlank { throw ShareException("rejected", "معرّف المحادثة أو القناة ناقص") }
-        val body = buildJsonObject { put("chat_id", chat); put("text", text); put("disable_web_page_preview", false) }
-        val (c, b) = http.call(Request.Builder().url("$base/bot${token(acc)}/sendMessage").post(body.toString().toRequestBody(JSON)).build())
+        val img = post.image?.takeIf { it.exists() && text.length <= 1024 }
+        var (c, b) = if (img != null) {
+            val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM).addFormDataPart("chat_id", chat).addFormDataPart("caption", text)
+                .addFormDataPart("photo", img.name, img.asRequestBody("image/jpeg".toMediaType())).build()
+            http.call(Request.Builder().url("$base/bot${token(acc)}/sendPhoto").post(form).build())
+        } else 0 to JsonObject(emptyMap())
+        if (img == null || c != 200) {
+            val body = buildJsonObject { put("chat_id", chat); put("text", text); put("disable_web_page_preview", false) }
+            val r = http.call(Request.Builder().url("$base/bot${token(acc)}/sendMessage").post(body.toString().toRequestBody(JSON)).build())
+            c = r.first; b = r.second
+        }
         if (c != 200) tgFail(c, b)
         val chatUser = ((b["result"] as? JsonObject)?.get("chat") as? JsonObject)?.s("username").orEmpty()
         val id = (b["result"] as? JsonObject)?.get("message_id")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -131,11 +142,32 @@ class BlueskyPublisher(private val http: OkHttpClient, private val secrets: Secr
                 })
             })
         }
-        val body = buildJsonObject { put("repo", s.did); put("collection", "app.bsky.feed.post"); put("record", record) }
+        val thumb = post.image?.takeIf { it.exists() && it.length() < 950_000 }?.let { f ->
+            val (tc, tb) = http.call(Request.Builder().url("$base/xrpc/com.atproto.repo.uploadBlob").header("Authorization", "Bearer ${s.jwt}").post(f.asRequestBody("image/jpeg".toMediaType())).build())
+            if (tc == 200) tb["blob"] as? JsonObject else null
+        }
+        val full = if (thumb == null) record else JsonObject(record + ("embed" to buildJsonObject {
+            put("\$type", "app.bsky.embed.external")
+            put("external", buildJsonObject { put("uri", url); put("title", post.hook.take(280)); put("description", ""); put("thumb", thumb) })
+        }))
+        val body = buildJsonObject { put("repo", s.did); put("collection", "app.bsky.feed.post"); put("record", full) }
         val (c, b) = http.call(Request.Builder().url("$base/xrpc/com.atproto.repo.createRecord").header("Authorization", "Bearer ${s.jwt}").post(body.toString().toRequestBody(JSON)).build())
         if (c != 200) fail(c, "بلوسكي")
         val rkey = b.s("uri").substringAfterLast('/')
-        return ShareResult(if (rkey.isNotEmpty()) "https://bsky.app/profile/${extraOf(acc).s("handle")}/post/$rkey" else "")
+        return ShareResult(if (rkey.isNotEmpty()) "https://bsky.app/profile/${extraOf(acc).s("handle")}/post/$rkey" else "", b.s("uri"))
+    }
+
+    /** تفاعل منشورات (حتى 25 في الطلب): at-uri ← (إعجاب، إعادة نشر، رد). */
+    suspend fun metrics(acc: SocialAccountEntity, uris: List<String>): Map<String, Triple<Int, Int, Int>> {
+        if (uris.isEmpty()) return emptyMap()
+        val s = session(acc)
+        val u = "$base/xrpc/app.bsky.feed.getPosts".toHttpUrl().newBuilder().apply { uris.take(25).forEach { addQueryParameter("uris", it) } }.build()
+        val (c, b) = http.call(Request.Builder().url(u).header("Authorization", "Bearer ${s.jwt}").build())
+        if (c != 200) return emptyMap()
+        return (b["posts"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { it as? JsonObject }.associate { p ->
+            fun n(k: String) = p[k]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            p.s("uri") to Triple(n("likeCount"), n("repostCount"), n("replyCount"))
+        }
     }
 
     private fun indexOf(h: ByteArray, n: ByteArray): Int {

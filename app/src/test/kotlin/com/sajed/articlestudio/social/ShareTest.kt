@@ -392,7 +392,7 @@ class ShareTest {
     }
 
     @Test fun publishAllIsPerPlatformAndStopForcedRestoresRules() = runBlocking {
-        account("telegram"); store.addAccount("bluesky", "بلو", mapOf("handle" to "h"), "p").also { db.social().markOk(it, 1) }
+        account("telegram"); account("bluesky", extra = mapOf("handle" to "h"))
         val art = article(); store.enqueue(art, "default", url, "ع", null, PubState.Live, now = 0, r = Random(1))
         assertEquals(2, db.social().jobsOfArticle(art).size)
         assertEquals(1, store.publishAll("telegram", 1, now = 5_000))
@@ -405,7 +405,7 @@ class ShareTest {
 
     // الفحص اليومي للجلسات
     @Test fun sessionWatchFlagsBrokenAccountsOnceAndIgnoresNetworkErrors() = runBlocking {
-        val ok = account("telegram"); val bad = store.addAccount("bluesky", "بلو", mapOf("handle" to "h"), "p").also { db.social().markOk(it, 1) }
+        val ok = account("telegram"); val bad = account("bluesky", extra = mapOf("handle" to "h"))
         val flaky = store.addAccount("x", "إكس", emptyMap(), "").also { db.social().markOk(it, 1) }
         val w = SessionWatch(db.social(), WebSessionPublisher(WebAutomator(ApplicationProvider.getApplicationContext(), secrets), RecipeStore(ApplicationProvider.getApplicationContext())),
             TelegramPublisher(OkHttpClient(), secrets), BlueskyPublisher(OkHttpClient(), secrets), ShareNotifier(ApplicationProvider.getApplicationContext()))
@@ -428,6 +428,135 @@ class ShareTest {
         r.zone = ZoneId.of("UTC"); r.pauseBetweenMs = { 0 }
         r.tick(10 * 60_000L)
         assertEquals(listOf("telegram:ui_changed:buttons"), seen)
+    }
+
+    // ── v0.19: نص لكل منصة، الاعتماد، إعادة النشر، الجدولة ──
+    private fun writerOf(map: Map<String, String>, calls: IntArray = IntArray(1)) = object : TextSource {
+        override suspend fun texts(title: String, desc: String, points: List<String>, url: String, labels: List<String>, platforms: Set<String>, avoid: List<String>): Map<String, String> { calls[0]++; return map }
+    }
+    private fun runnerW(pub: SocialPublisher, w: TextSource?) = ShareRunner(db.social(), db.articles(), object : HookSource { override suspend fun hooks(title: String, desc: String, labels: List<String>) = emptyList<String>() },
+        { pub }, ShareNotifier(ApplicationProvider.getApplicationContext()), RunBus(), FakeMedia(), w).also { it.zone = ZoneId.of("UTC"); it.pauseBetweenMs = { 0 } }
+
+    @Test fun platformTemplatesFitLimitsAndKeepUrl() {
+        for (p in Platforms.all) {
+            val t = PlatformText.finalFor(p, null, "عنوان طويل جداً عن الهواتف ".repeat(12), "وصف ".repeat(80), listOf("نقطة أولى مهمة عن البطارية", "نقطة ثانية عن الشحن السريع"), url, listOf("تقنية"), emptyList())
+            val len = if (p.urlLen != null) t.length - url.length + p.urlLen else t.length
+            assertTrue("${p.id} $len", len <= p.max); assertTrue(t.contains(url))
+        }
+        assertTrue(PlatformText.template("instagram", "ع", "و", emptyList()).contains("الرابط في البايو"))
+    }
+
+    @Test fun providerTextIsGuardedAgainstInventedNumbersAndRepeats() {
+        val x = Platforms.of("x")!!
+        val title = "أخطاء شائعة عند شحن الهاتف ليلاً"
+        assertNull(PlatformText.accept(x, "شحن الهاتف ليلاً يقتل 90 بالمئة من البطاريات", title, "", url, emptyList(), emptyList()))
+        assertNull(PlatformText.accept(x, "وصفة كيكة الشوكولاتة السهلة في البيت", title, "", url, emptyList(), emptyList()))
+        val longSource = "شرح مفصل عن البطاريات وأنواعها والشواحن الأصلية والحرارة ودورات الشحن وإعدادات النظام ".repeat(5)
+        assertNotNull(PlatformText.accept(x, "تترك الهاتف على الشاحن؟ هذا ما يحدث لدورات الشحن والحرارة", title, longSource, url, emptyList(), emptyList()))
+        val ok = PlatformText.accept(x, "هل تشحن هاتفك ليلاً؟ هذه أخطاء شائعة تضر البطارية", title, "", url, emptyList(), emptyList())
+        assertNotNull(ok); assertTrue(ok!!.contains(url))
+        assertNull(PlatformText.accept(x, "هل تشحن هاتفك ليلاً؟ هذه أخطاء شائعة تضر البطارية", title, "", url, emptyList(), listOf(ok)))
+        assertEquals(mapOf("x" to "أ", "linkedin" to "ب"), PlatformText.parse("نص قبل {\"X\": \"أ\", \"linkedin\": \"ب\"} بعد"))
+    }
+
+    @Test fun oneWriterCallFillsEveryPlatformOfTheArticle() = runBlocking {
+        account("telegram"); account("bluesky", extra = mapOf("handle" to "h"))
+        val art = article("كيف حطم ميسي رقماً قياسياً جديداً في كأس العالم")
+        store.enqueue(art, "default", url, "كيف حطم ميسي رقماً قياسياً جديداً في كأس العالم", null, PubState.Live, now = 0, r = Random(1))
+        val calls = IntArray(1); val pub = FakePub()
+        runnerW(pub, writerOf(mapOf("telegram" to "ميسي يحطم رقماً قياسياً جديداً في كأس العالم: كيف فعلها؟", "bluesky" to "كيف حطم ميسي الرقم القياسي في كأس العالم؟"), calls)).tick(10 * 60_000L)
+        assertEquals(1, calls[0]); assertEquals(2, pub.posts.size)
+        assertTrue(pub.posts.any { it.text.startsWith("ميسي يحطم") } && pub.posts.any { it.text.startsWith("كيف حطم ميسي الرقم") })
+    }
+
+    @Test fun writerFailureFallsBackToTemplateAndStillPublishes() = runBlocking {
+        account(); val art = article(); store.enqueue(art, "default", url, "كيف حطم ميسي رقماً قياسياً جديداً في كأس العالم", null, PubState.Live, now = 0, r = Random(1))
+        val pub = FakePub(); runnerW(pub, object : TextSource { override suspend fun texts(title: String, desc: String, points: List<String>, url: String, labels: List<String>, platforms: Set<String>, avoid: List<String>): Map<String, String> = throw java.io.IOException("انقطع") }).tick(10 * 60_000L)
+        assertEquals(1, pub.posts.size); assertTrue(pub.posts[0].text.contains(url))
+    }
+
+    @Test fun approvalModeNotifiesFirstThenPublishesOnTimeoutOrApproval() = runBlocking {
+        val id = account(); db.social().upsertAccount(db.social().account(id)!!.copy(mode = "approve", approveMin = 30))
+        val art = article(); store.enqueue(art, "default", url, "ع", null, PubState.Live, now = 0, r = Random(1))
+        assertEquals("pending", db.social().jobsOfArticle(art).single().approval)
+        val pub = FakePub(); val r = runnerW(pub, null)
+        r.tick(10 * 60_000L)
+        val j = db.social().jobsOfArticle(art).single()
+        assertEquals(0, pub.posts.size); assertEquals("notified", j.approval); assertEquals(10 * 60_000L + 30 * 60_000L, j.runAt)
+        r.tick(20 * 60_000L); assertEquals(0, pub.posts.size)
+        r.tick(41 * 60_000L); assertEquals(1, pub.posts.size)
+        val art2 = article("مقال آخر"); store.enqueue(art2, "default", url, "مقال آخر", null, PubState.Live, now = 0, r = Random(1))
+        db.social().upsertAccount(db.social().account(id)!!.copy(approveMin = 0))
+        r.tick(50 * 3_600_000L); r.tick(60 * 3_600_000L); assertEquals(1, pub.posts.size)
+        assertEquals(1, store.approveArticle(art2, now = 60 * 3_600_000L + 1))
+        r.tick(60 * 3_600_000L + 2); assertEquals(2, pub.posts.size)
+    }
+
+    @Test fun evergreenReshareRespectsAgeRoundsQuotaAndSeparateCap() = runBlocking {
+        val id = account(cap = 1); val day = 24 * 3_600_000L
+        db.jobs().upsert(com.sajed.articlestudio.data.JobEntity(id = 1, total = 1, state = "done", createdAt = 0, mode = "Evergreen"))
+        val art = article("دليل ضبط الراوتر لتسريع الإنترنت")
+        db.articles().setPublished(art, 0)
+        store.enqueue(art, "default", url, "دليل ضبط الراوتر لتسريع الإنترنت", null, PubState.Live, now = 0, r = Random(1))
+        db.social().jobsOfArticle(art).single().let { db.social().updateJob(it.copy(status = "done", doneAt = day)) }
+        assertEquals(0, store.reshareTick(now = 30 * day))
+        val t1 = 47 * day
+        assertEquals(1, store.reshareTick(now = t1, r = Random(1)))
+        assertEquals(0, store.reshareTick(now = t1 + 60_000, r = Random(1)))
+        val re = db.social().sharesOf(art, id).last()
+        assertEquals("reshare", re.kind); assertEquals(1, re.round)
+        db.social().updateJob(re.copy(status = "done", doneAt = t1))
+        assertEquals(0, db.social().doneSince(id, t1 - 1))
+        assertEquals(0, store.reshareTick(now = t1 + 10 * day))
+        var t = t1
+        repeat(2) { t += 46 * day; assertEquals(1, store.reshareTick(now = t, r = Random(1))); db.social().sharesOf(art, id).last().let { db.social().updateJob(it.copy(status = "done", doneAt = t)) } }
+        assertEquals(0, store.reshareTick(now = t + 50 * day))
+        assertEquals(3, db.social().sharesOf(art, id).count { it.kind == "reshare" })
+    }
+
+    @Test fun schedulerPicksPreferredHoursInsideWindowWithGap() {
+        val z = ZoneId.of("UTC"); val h = 3_600_000L
+        val from = 5 * h
+        val a = Scheduler.slot(from, listOf(20, 21), 8, 23, 30, emptyList(), z, Random(1))
+        assertEquals(20, Instant.ofEpochMilli(a).atZone(z).hour)
+        val b = Scheduler.slot(from, listOf(20, 21), 8, 23, 30, listOf(a), z, Random(1))
+        assertTrue(kotlin.math.abs(b - a) >= 30 * 60_000L)
+        val c = Scheduler.slot(from, listOf(2, 3), 8, 12, 30, emptyList(), z, Random(1))
+        assertTrue(Instant.ofEpochMilli(c).atZone(z).hour in 8 until 12)
+        assertEquals(Scheduler.DEFAULT_HOURS["x"], Scheduler.hours("x", mapOf(3 to 9.0), 3))
+        assertEquals(listOf(3), Scheduler.hours("bluesky", mapOf(3 to 9.0), 8).take(1))
+        assertTrue(Scheduler.explain("bluesky", emptyMap(), 0, "بلوسكي").contains("لا قياسات"))
+    }
+
+    @Test fun telegramSendsPhotoWithCaptionAndFallsBackToMessage() = runBlocking {
+        server.start()
+        server.enqueue(MockResponse().setBody("""{"ok":true,"result":{"message_id":3,"chat":{"username":"c"}}}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"ok":false,"description":"Bad Request: wrong file"}"""))
+        server.enqueue(MockResponse().setBody("""{"ok":true,"result":{"message_id":4,"chat":{"username":"c"}}}"""))
+        val acc = db.social().account(account("telegram"))!!
+        val p = TelegramPublisher(OkHttpClient(), secrets, server.url("").toString().trimEnd('/'))
+        val img = File.createTempFile("img", ".jpg").also { it.writeBytes(ByteArray(3000)) }
+        assertEquals("https://t.me/c/3", p.share(acc, Post("نص\n\n$url", "نص", url, img)).postUrl)
+        assertTrue(server.takeRequest().path!!.endsWith("/sendPhoto"))
+        assertEquals("https://t.me/c/4", p.share(acc, Post("نص", "نص", url, img)).postUrl)
+        assertTrue(server.takeRequest().path!!.endsWith("/sendPhoto")); assertTrue(server.takeRequest().path!!.endsWith("/sendMessage"))
+    }
+
+    @Test fun blueskyEmbedsImageCardReturnsRefAndReadsMetrics() = runBlocking {
+        server.start()
+        server.enqueue(MockResponse().setBody("""{"accessJwt":"j","did":"did:plc:1"}"""))
+        server.enqueue(MockResponse().setBody("""{"blob":{"${'$'}type":"blob","ref":{"${'$'}link":"b1"},"mimeType":"image/jpeg","size":3000}}"""))
+        server.enqueue(MockResponse().setBody("""{"uri":"at://did:plc:1/app.bsky.feed.post/k1","cid":"c"}"""))
+        server.enqueue(MockResponse().setBody("""{"accessJwt":"j","did":"did:plc:1"}"""))
+        server.enqueue(MockResponse().setBody("""{"posts":[{"uri":"at://did:plc:1/app.bsky.feed.post/k1","likeCount":7,"repostCount":2,"replyCount":1}]}"""))
+        val id = store.addAccount("bluesky", "بلو", mapOf("handle" to "me.bsky.social"), "pw"); val acc = db.social().account(id)!!
+        val p = BlueskyPublisher(OkHttpClient(), secrets, server.url("").toString().trimEnd('/'))
+        val img = File.createTempFile("img", ".jpg").also { it.writeBytes(ByteArray(3000)) }
+        val r = p.share(acc, Post("عنوان\n\n$url", "عنوان", url, img))
+        assertEquals("at://did:plc:1/app.bsky.feed.post/k1", r.ref)
+        server.takeRequest(); assertTrue(server.takeRequest().path!!.contains("uploadBlob"))
+        assertTrue(server.takeRequest().body.readUtf8().contains("app.bsky.embed.external"))
+        assertEquals(Triple(7, 2, 1), p.metrics(acc, listOf(r.ref))[r.ref])
     }
 
     // الوصفات

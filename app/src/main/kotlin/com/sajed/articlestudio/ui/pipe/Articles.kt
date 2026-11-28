@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +59,7 @@ import com.sajed.articlestudio.engine.SiteStore
 import com.sajed.articlestudio.schema.SchemaForm
 import com.sajed.articlestudio.schema.SchemaRules
 import com.sajed.articlestudio.schema.Schemas
+import com.sajed.articlestudio.social.Platforms
 import com.sajed.articlestudio.social.ShareStore
 import com.sajed.articlestudio.ui.icons.Icons
 import com.sajed.articlestudio.ui.screens.ArticlesViewModel
@@ -78,16 +80,40 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /** فئات العرض: مفتاح الفلتر ← اسم. */
-val ART_FILTERS = listOf("all" to "الكل", "ready" to "جاهزة", "published" to "منشورة", "stuck" to "متوقفة", "failed" to "فشلت", "duplicate" to "مكررة")
+val ART_FILTERS = listOf("all" to "الكل", "ready" to "جاهزة", "scheduled" to "مجدولة", "published" to "منشورة", "stuck" to "متوقفة", "failed" to "فشلت", "duplicate" to "مكررة")
 
 fun ArticleRow.matches(f: String) = when (f) {
-    "ready" -> status == "ready"; "published" -> remoteUrl.isNotEmpty(); "stuck" -> status == "exported" && remoteUrl.isEmpty()
+    "ready" -> status == "ready"; "scheduled" -> remoteUrl.isNotEmpty() && publishedAt > System.currentTimeMillis()
+    "published" -> remoteUrl.isNotEmpty() && publishedAt <= System.currentTimeMillis(); "stuck" -> status == "exported" && remoteUrl.isEmpty()
     "failed" -> status == "failed"; "duplicate" -> status == "duplicate"; else -> true
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
-class ArticleHubViewModel @Inject constructor(dao: ArticleDao, private val sites: SiteStore, private val share: ShareStore, private val reviewsDao: ReviewDao, private val reviews: ReviewStore) : ViewModel() {
+class ArticleHubViewModel @Inject constructor(
+    dao: ArticleDao, private val sites: SiteStore, private val share: ShareStore, private val reviewsDao: ReviewDao, private val reviews: ReviewStore,
+    private val runner: com.sajed.articlestudio.social.ShareRunner, private val media: com.sajed.articlestudio.social.ShareMedia,
+) : ViewModel() {
+    val missingDates = dao.observeMissingDates()
+    private val _preparing = MutableStateFlow(false)
+    val preparing: StateFlow<Boolean> = _preparing.asStateFlow()
+    private val _imgTick = MutableStateFlow(0)
+    /** يتغيّر عند تجهيز صور جديدة ليعاد رسمها. */
+    val imgTick: StateFlow<Int> = _imgTick.asStateFlow()
+
+    /** يكتب نص كل منصة ويرسم صورها لهذا المقال (للمعاينة قبل النشر). */
+    fun prepare() = viewModelScope.launch {
+        val id = sel.value ?: return@launch
+        if (_preparing.value) return@launch
+        _preparing.value = true
+        runCatching { runner.prepareArticle(id) }
+        selShares.value.map { it.platform }.distinct().forEach { p -> runCatching { media.platformImage(id, p) } }
+        _imgTick.value++; _preparing.value = false
+    }
+    fun imageFile(platform: String): java.io.File? = sel.value?.let { java.io.File(media.dirPath, "$it-$platform.jpg").takeIf { f -> f.exists() } }
+    fun approveAll() = viewModelScope.launch { val id = sel.value ?: return@launch; _msg.value = if (share.approveArticle(id) > 0) "اعتُمد وسيُنشر الآن" else "لا منشورات بانتظار الاعتماد" }
+    fun saveText(jobId: Long, text: String) = viewModelScope.launch { share.setText(jobId, text); _msg.value = "حُفظ النص" }
+
     val rows: StateFlow<List<ArticleRow>?> = combine(dao.observeRows(), sites.activeId) { l, sid -> l.filter { it.siteId == sid }.sortedWith(compareByDescending<ArticleRow> { it.jobId }.thenByDescending { it.idx }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val siteName = MutableStateFlow(sites.active().name).also { f -> viewModelScope.launch { sites.activeId.collect { f.value = sites.get(it).name } } }
@@ -111,7 +137,7 @@ class ArticleHubViewModel @Inject constructor(dao: ArticleDao, private val sites
 }
 
 @Composable
-fun ArticlesHub(initialFilter: String, onPublishScreen: () -> Unit, vm: ArticleHubViewModel = hiltViewModel(), base: ArticlesViewModel = hiltViewModel(), exp: ExportViewModel = hiltViewModel()) {
+fun ArticlesHub(initialFilter: String, onPublishScreen: () -> Unit, openId: Long? = null, onOpened: () -> Unit = {}, vm: ArticleHubViewModel = hiltViewModel(), base: ArticlesViewModel = hiltViewModel(), exp: ExportViewModel = hiltViewModel()) {
     val rows by vm.rows.collectAsStateWithLifecycle()
     val siteName by vm.siteName.collectAsStateWithLifecycle()
     val c = AppTheme.colors
@@ -127,6 +153,7 @@ fun ArticlesHub(initialFilter: String, onPublishScreen: () -> Unit, vm: ArticleH
     val pageSize = 20
     LaunchedEffect(shown.size) { if (page * pageSize >= shown.size && page > 0) page = (shown.size - 1).coerceAtLeast(0) / pageSize }
     val ready = all.count { it.status == "ready" }
+    LaunchedEffect(openId, rows) { val id = openId ?: return@LaunchedEffect; all.firstOrNull { it.id == id }?.let { detail = it; vm.select(it.id); onOpened() } }
 
     Column(Modifier.fillMaxSize()) {
         PTop("المقالات", "${siteName.toString().ltr()} · ${(all.size).toString().ltr()} مقالاً", actions = {
@@ -136,8 +163,9 @@ fun ArticlesHub(initialFilter: String, onPublishScreen: () -> Unit, vm: ArticleH
             BasicTextField(q, { q = it; page = 0 }, Modifier.fillMaxWidth(), singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.text), cursorBrush = SolidColor(c.text))
             if (q.isEmpty()) Text("ابحث في العناوين", style = MaterialTheme.typography.bodyMedium, color = c.muted)
         }
-        PTabs(listOf("قائمة", "لوحة"), view, { view = it }, Modifier.padding(vertical = 4.dp))
-        if (view == 0) {
+        PTabs(listOf("قائمة", "لوحة", "تقويم"), view, { view = it }, Modifier.padding(vertical = 4.dp))
+        if (view == 2) CalendarView(all, vm, Modifier.weight(1f)) { detail = it; vm.select(it.id) }
+        else if (view == 0) {
             PChipRow { ART_FILTERS.forEach { (k, l) -> val n = all.count { it.matches(k) }; if (k == "all" || k == filter || n > 0) PChip(l, n, filter == k) { filter = k; page = 0 } } }
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
                 if (rows != null && shown.isEmpty()) item { PEmpty("لا مقالات هنا", if (q.isNotBlank()) "جرّب كلمة أخرى" else "ابدأ من «الخط» بزر التوليد؛ تُحفظ كل مقالة فور اكتمالها.") }
@@ -203,7 +231,7 @@ internal fun ArticleLine(a: ArticleRow, onClick: () -> Unit) {
     Box(Modifier.padding(horizontal = 16.dp)) { PDivider() }
 }
 
-private val DATE = java.text.SimpleDateFormat("EEEE d MMMM · HH:mm", java.util.Locale("ar"))
+private val DATE = java.text.SimpleDateFormat("EEEE d MMMM yyyy · HH:mm", java.util.Locale.forLanguageTag("ar-u-nu-latn"))
 
 @Composable
 private fun ArticleDetail(a: ArticleRow, vm: ArticleHubViewModel, base: ArticlesViewModel, onClose: () -> Unit) {
@@ -238,12 +266,13 @@ private fun ArticleDetail(a: ArticleRow, vm: ArticleHubViewModel, base: Articles
                     }
                 }
             }
+            if (shares.any { it.status != "done" && it.status != "skipped" }) SharePreview(shares, vm)
             PLabel("تقييمك")
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 (1..5).forEach { i -> Icon(Icons.Star, "$i", Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).clickable { vm.rate(i) }.padding(5.dp), tint = if ((review?.rating ?: 0) >= i) c.gold else c.line) }
             }
             PCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                PRow("نُشر", DATE.format(java.util.Date(a.updatedAt)), chevron = false)
+                PRow(if (a.publishedAt > System.currentTimeMillis()) "مجدول" else "نُشر", if (a.publishedAt > 0) DATE.format(java.util.Date(a.publishedAt)) else "يُجلب التاريخ من بلوجر تلقائياً", chevron = false)
                 PDivider()
                 PRow("الرابط", url.removePrefix("https://").ltr(), { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }, trail = { Icon(Icons.Link, null, Modifier.size(16.dp), tint = c.muted) }, chevron = false)
             }
@@ -299,5 +328,90 @@ private fun PublishProgress(exp: ExportViewModel, onClose: () -> Unit, onPublish
             }
         }
         if (ui.error != null || pub.report?.fatal != null) { VSpace(12); PGhost("افتح النشر والملفات", Icons.Export, { onClose(); onPublishScreen() }, Modifier.fillMaxWidth()) }
+    }
+}
+
+/** معاينة المقال على كل منصة: الصورة المصممة والنص كما سيُنشر، مع تعديل كل نص و«اعتمد الكل». */
+@Composable
+private fun SharePreview(shares: List<ShareJobEntity>, vm: ArticleHubViewModel) {
+    val c = AppTheme.colors
+    val preparing by vm.preparing.collectAsStateWithLifecycle()
+    val tick by vm.imgTick.collectAsStateWithLifecycle()
+    val open = shares.filter { it.status != "done" && it.status != "skipped" }
+    val waiting = open.any { it.approval == "pending" || it.approval == "notified" }
+    PLabel(if (waiting) "المعاينة · بانتظار اعتمادك" else "المعاينة على المنصات")
+    if (open.any { it.text.isBlank() }) PGhost(if (preparing) "يجهّز النص والصور…" else "جهّز المعاينة (نص وصورة لكل منصة)", Icons.Wand, { vm.prepare() }, Modifier.fillMaxWidth(), enabled = !preparing)
+    open.distinctBy { it.platform }.forEach { j ->
+        var text by remember(j.id, j.text) { mutableStateOf(j.text) }
+        PCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PLogo(platformIcon(j.platform), size = 28.dp)
+                Text(Platforms.of(j.platform)?.name.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp), color = c.text)
+                if (j.kind == "reshare") PTag("معاد ${j.round}/3", Tone.Gold)
+                if (j.approval == "pending" || j.approval == "notified") PTag("بانتظار الاعتماد", Tone.Red)
+            }
+            val bmp = remember(j.platform, tick) { vm.imageFile(j.platform)?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() } }
+            if (bmp != null) androidx.compose.foundation.Image(bmp, null, Modifier.fillMaxWidth().padding(12.dp).clip(R16), contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clip(R13).background(c.bg2).padding(10.dp)) {
+                BasicTextField(text, { text = it }, Modifier.fillMaxWidth(), textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.text), cursorBrush = SolidColor(c.text))
+                if (text.isEmpty()) Text("يُكتب تلقائياً عند التجهيز أو النشر", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            }
+            if (text != j.text && text.isNotBlank()) Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) { PGhost("حفظ النص", Icons.Check, { vm.saveText(j.id, text) }, Modifier.fillMaxWidth()) }
+        }
+    }
+    if (waiting) { VSpace(10); PCta("اعتمد الكل وانشر الآن", Icons.Check, { vm.approveAll() }) }
+}
+
+/** تقويم النشر: نقاط لكل يوم من مواعيد بلوجر الحقيقية، والمجدول بلون الذهب. */
+@Composable
+private fun CalendarView(all: List<ArticleRow>, vm: ArticleHubViewModel, modifier: Modifier, onOpen: (ArticleRow) -> Unit) {
+    val c = AppTheme.colors
+    val zone = java.time.ZoneId.systemDefault()
+    var month by rememberSaveable { mutableStateOf(java.time.YearMonth.now().toString()) }
+    val ym = java.time.YearMonth.parse(month)
+    var day by rememberSaveable { mutableIntStateOf(java.time.LocalDate.now().dayOfMonth) }
+    val missing by vm.missingDates.collectAsStateWithLifecycle(0)
+    val dated = all.filter { it.publishedAt > 0 }.groupBy { java.time.Instant.ofEpochMilli(it.publishedAt).atZone(zone).toLocalDate() }
+    val now = System.currentTimeMillis()
+    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 110.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PIcon(Icons.Back, "الشهر السابق", { month = ym.minusMonths(1).toString(); day = 1 })
+                Text(ym.month.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, java.util.Locale("ar")) + " " + ym.year.toString().ltr(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                PIcon(Icons.Next, "الشهر التالي", { month = ym.plusMonths(1).toString(); day = 1 })
+            }
+        }
+        if (missing > 0) item { Text("يملأ مواعيد المقالات القديمة من بلوجر في الخلفية · متبقٍ ${missing.toString().ltr()}", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = c.goldText) }
+        item {
+            PCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row { listOf("س", "ح", "ن", "ث", "ر", "خ", "ج").forEach { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = c.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
+                    val lead = (ym.atDay(1).dayOfWeek.value + 1) % 7
+                    val cells = List(lead) { 0 } + (1..ym.lengthOfMonth()).toList()
+                    cells.chunked(7).forEach { week ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            week.forEach { d ->
+                                val list = if (d > 0) dated[ym.atDay(d)].orEmpty() else emptyList()
+                                Column(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(11.dp)).background(if (d == 0) androidx.compose.ui.graphics.Color.Transparent else c.bg2)
+                                    .border(1.dp, if (d == day && d > 0) c.gold else if (d == 0) androidx.compose.ui.graphics.Color.Transparent else c.line, RoundedCornerShape(11.dp))
+                                    .then(if (d > 0) Modifier.clickable { day = d } else Modifier), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    if (d > 0) {
+                                        Text(d.toString().ltr(), style = MaterialTheme.typography.labelSmall, color = c.text)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { list.take(3).forEach { a -> Box(Modifier.size(5.dp).clip(RoundedCornerShape(3.dp)).background(if (a.publishedAt > now) c.gold else c.ok)) } }
+                                    }
+                                }
+                            }
+                            repeat(7 - week.size) { Box(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+        val list = dated[ym.atDay(day.coerceIn(1, ym.lengthOfMonth()))].orEmpty().sortedBy { it.publishedAt }
+        item { PSection("${day.toString().ltr()} ${ym.month.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, java.util.Locale("ar"))} · ${if (list.isEmpty()) "لا مقالات" else com.sajed.articlestudio.engine.ExportNaming.countPhrase(list.size)}") }
+        if (list.isEmpty()) item { Text("لا مقالات في هذا اليوم", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = c.muted) }
+        items(list, key = { "c${it.id}" }) { a ->
+            PRow(a.title, (if (a.publishedAt > now) "مجدول " else "نُشر ") + hm(a.publishedAt).ltr(), { onOpen(a) }, lead = { Text(hm(a.publishedAt).ltr(), style = MaterialTheme.typography.labelSmall, color = if (a.publishedAt > now) c.goldText else c.ok) })
+        }
     }
 }

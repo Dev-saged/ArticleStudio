@@ -41,6 +41,28 @@ class ImageRenderer @Inject constructor(@ApplicationContext private val ctx: Con
     }
 
     fun coverBitmap(a: Article, site: SiteConfig? = null, photo: Bitmap? = null): Bitmap = Bitmap.createBitmap(1200, 630, Bitmap.Config.ARGB_8888).also { cover(Canvas(it), a, plan(a, site), photo) }
+    /** صورة عمودية 1080×1350 لإنستغرام: الغلاف ثم بطاقة الحقائق ثم شريط القناة، بقالب الموقع نفسه. */
+    fun portraitBitmap(a: Article, site: SiteConfig? = null, photo: Bitmap? = null): Bitmap {
+        val p = plan(a, site)
+        val out = Bitmap.createBitmap(1080, 1350, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawRect(0f, 0f, 1080f, 1350f, Paint().apply { shader = LinearGradient(0f, 0f, 0f, 1350f, hsl(p.hue, .5f, .16f), hsl(p.hue + 30, .44f, .06f), Shader.TileMode.CLAMP) })
+        val f = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        // الغلاف والبطاقة بلا شريط القناة، ثم شريط واحد أسفل الصورة
+        val cut = android.graphics.Rect(0, 0, 1200, 528)
+        val cov = coverBitmap(a, site, photo)
+        c.drawBitmap(cov, cut, RectF(0f, 0f, 1080f, 475f), f); cov.recycle()
+        if (a.facts.isNotEmpty()) {
+            val crd = cardBitmap(a, site, photo)
+            c.drawBitmap(crd, cut, RectF(0f, 495f, 1080f, 970f), f); crd.recycle()
+        } else titleBlock(c, iso(a.title), 1010f, 560f, 940f, 380f, 72f, p)
+        c.drawRect(0f, 1000f, 1080f, 1004f, Paint().apply { shader = LinearGradient(0f, 0f, 1080f, 0f, intArrayOf(Color.TRANSPARENT, gold, goldB, gold, Color.TRANSPARENT), null, Shader.TileMode.CLAMP) })
+        textR(c, "الرابط في البايو", 1010f, 1110f, paint(heavy, 64f))
+        textR(c, "اقرأ المقال كاملاً على الموقع", 1010f, 1172f, paint(bold, 34f, Color.argb(190, 255, 255, 255)))
+        c.save(); c.scale(0.9f, 0.9f); c.translate(0f, 1258f / 0.9f - 528f); channelPlate(c, p); c.restore()
+        return out
+    }
+
     fun cardBitmap(a: Article, site: SiteConfig? = null, photo: Bitmap? = null): Bitmap = Bitmap.createBitmap(1200, 630, Bitmap.Config.ARGB_8888).also { card(Canvas(it), a, plan(a, site), photo) }
 
     /** خطة تصميم ثابتة لكل مقالة: النمط والتخطيط واللون يُشتقّان من عنوانها ومجال الموقع فتتنوع الصور بلا عشوائية. */

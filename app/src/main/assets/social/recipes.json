@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "platforms": {
     "x": {
       "variants": [
@@ -27,6 +27,20 @@
             {
               "op": "sleep",
               "ms": 1200
+            },
+            {
+              "op": "attach",
+              "name": "إرفاق الصورة",
+              "sel": [
+                "input[data-testid=fileInput]",
+                "input[type=file][accept*=image]"
+              ],
+              "optional": true,
+              "ms": 4000
+            },
+            {
+              "op": "sleep",
+              "ms": 2500
             },
             {
               "op": "click",
@@ -119,6 +133,20 @@
               "value": "{text}",
               "ifEmpty": true,
               "ms": 30000
+            },
+            {
+              "op": "sleep",
+              "ms": 2500
+            },
+            {
+              "op": "attach",
+              "name": "إرفاق الصورة",
+              "sel": [
+                "input[type=file][accept*=image]",
+                "input#image-sharing-detour-container__file-input"
+              ],
+              "optional": true,
+              "ms": 4000
             },
             {
               "op": "sleep",

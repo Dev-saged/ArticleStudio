@@ -54,4 +54,19 @@ class RenderTest {
         }
         assertTrue(sums.size == niches.size)
     }
+
+    @Test fun portraitAndCoverHandleLongAndShortArabicTitles() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val r = ImageRenderer(ctx, StudioData(ctx))
+        val out = File(System.getProperty("render.out") ?: "build/render").apply { mkdirs() }
+        val site = SiteConfig(id = "p", name = "تكنوبس", url = "https://tcnops.blogspot.com", niche = "tech")
+        listOf("long" to "دليل شامل لاختيار أفضل هاتف ذكي في 2026: الكاميرا والبطارية والشاشة والسعر مقارنة بين 12 جهازاً", "short" to "هاتف 2026").forEach { (k, t) ->
+            val a = sampleArticle(slug = "p$k", title = t)
+            val pb = r.portraitBitmap(a, site, null)
+            assertTrue(pb.width == 1080 && pb.height == 1350)
+            assertTrue((0 until 30).map { pb.getPixel(30 + it * 34, 900) }.toSet().size > 2)
+            File(out, "portrait-$k.png").outputStream().use { pb.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            File(out, "cover2-$k.png").outputStream().use { r.coverBitmap(a, site).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
 }

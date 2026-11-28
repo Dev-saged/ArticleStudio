@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readLink(intent)
         setContent {
             val mode by prefs.mode.collectAsStateWithLifecycle()
             ArticleStudioTheme(mode) {
@@ -41,4 +42,13 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); readLink(intent) }
+
+    private fun readLink(i: android.content.Intent?) { i?.getLongExtra(EXTRA_ARTICLE, -1)?.takeIf { it > 0 }?.let { DeepLink.article.value = it; i.removeExtra(EXTRA_ARTICLE) } }
+
+    companion object { const val EXTRA_ARTICLE = "open_article" }
 }
+
+/** طلب فتح مقال من إشعار (معاينة الاعتماد). */
+object DeepLink { val article = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null) }

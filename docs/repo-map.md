@@ -54,8 +54,18 @@
 - «يحتاجك» يعرض الانهيارات (نافذة نص + نسخ + إخفاء) والعمل في الخلفية؛ «المزيد» فيه تقارير الأعطال (رفع يدوي) وحالة الخلفية.
 - اختبار التشغيل `ScreensRunTest` (Hilt + Robolectric + Roborazzi): يفتح التطبيق الحقيقي ويتنقل بين 16 شاشة بالنقر وينتج صورها في `app/build/outputs/roborazzi/screen_*.png`. `@BindValue SecretStore` بالذاكرة (Keystore غير متاح). Room يسلّم من خيط حقيقي: `settle()` يمزج `Thread.sleep` مع `mainClock`. الرجوع بـ`Espresso.pressBackUnconditionally` (يصل للنوافذ السفلية). لا `performScrollToNode` مع `autoAdvance=false` (يتجمد).
 
+- الخط المتكامل v0.19.0 (Room v8، `M7_8`): `articles.published_at` (0 مجهول، −1 غير قابل للمعرفة) يُكتب في `PublishManager` بعد النشر (Remote.published أو موعد الجدولة)، والقديم يُملأ بـ`fillDates` عبر `GooglePublisher.publishedOf` (posts/bypath؛ 404→−1؛ مؤقت→توقف) من `WatchWorker`. المشاركة المجدولة تبدأ من `published_at` الحقيقي.
+- `share_jobs`: `kind` new|reshare + `round` (فهرس فريد article,account,round)، `approval` auto|pending|notified|approved، `post_ref` (at-uri بلوسكي). `share_metrics` (job_id فريد). الحساب: `mode` auto|approve، `approve_min` (0=لا نشر دون موافقة)، `reshare_per_day`. `doneSince` يعد الجديد فقط.
+- نص المنصات: `social/PlatformText.kt` (`PlatformText.finalFor/accept/template/parse/similarity`، `PlatformWriter` استدعاء واحد JSON لكل المنصات). حارس القبول: تداخل مع العنوان ≥0.15 أو ≥50% من كلمات النص من المقال، بلا أرقام مخترعة، تشابه <0.5 مع `avoid` (الإعادات). `ShareRunner.prepareArticle` يملأ كل مهام المقال المفتوحة دفعة واحدة.
+- الصور: `ImageRenderer.portraitBitmap` (1080×1350: الغلاف والبطاقة مقصوصان فوق شريط القناة عند y=528، ثم «الرابط في البايو» وشريط قناة واحد)، `ShareMedia.platformImage` مخزنة `share-media/<id>-<platform>.jpg`. تيليغرام sendPhoto (≤1024 حرفاً) ثم sendMessage؛ بلوسكي uploadBlob + embed.external.
+- الاعتماد: pending → `notified` بـ`runAt = now + approveMin` (أو 30 يوماً عند 0) + `ShareNotifier.approval` بزر `ShareActionReceiver` (APPROVE) ورابط عميق `MainActivity.EXTRA_ARTICLE` → `DeepLink.article` → `articles?open=`. `ShareStore.approveArticle`.
+- إعادة النشر: `ShareStore.reshareTick` من `ShareWorker` (≥45 يوماً من آخر نشر، حتى 3، حصة `resharePerDay`، المقالات من مهام Evergreen/Mine أو وسم شروحات عبر `SocialDao.evergreen`). الجدولة الموزونة `social/Scheduler.kt` (`slot`، `hours` تتعلم بعد 8 قياسات بلوسكي، `explain`) مفتاح `smart.<p>`. القياس `social/Metrics.kt` (بلوسكي getPosts، آخر 14 يوماً).
+- الأداء: `engine/Performance.kt` (`PerformanceRules.articleScore` متوسط المتاح، `rank` قسم بمقالين على الأقل، `PlanHints.prompt` يُلحق بخطة `Generator`)، واجهة `ui/pipe/Perf.kt` في تبويب «الأداء» (`Insights.kt` tab 3).
+- الواجهة: `Home.kt` `Readiness` (5 خطوات)، المراحل (قيد التوليد/جاهزة/مجدولة/منشورة/للمشاركة)؛ `Articles.kt` تبويب تقويم `CalendarView` و`SharePreview`؛ الشاشات القديمة بـ`PTop` و`onBack` (أُزيل `BackStrip`).
+- اختبارات: `MigrationTest` 7→8، `ShareTest` (نصوص، اعتماد، إعادة، جدولة، تيليغرام صورة، بلوسكي embed/metrics)، `PerformanceTest`، `BloggerDatesTest`، `RenderTest.portrait…`، `ScreensRunTest` 19 لقطة؛ jsdom 17. في الاختبارات: نقر شريحة خارج الشاشة بـ`performSemanticsAction(OnClick)` على الشجرة المدمجة (لا `performScrollTo` مع autoAdvance=false)، و`onAllNodesWithText` مع substring قد يطابق عنواناً فرعياً.
+
 ## Open issues
-- تقويم المقالات (اقترح في التصميم) لم يُنفّذ: لا يُخزَّن موعد النشر على بلوجر لكل مقال.
+- لم يُجرَّب حياً (v0.19): الإرفاق على X/لينكدإن، ملء التواريخ من مدونات حقيقية، إشعار الاعتماد على الهاتف، قياسات بلوسكي من الـAPI الحقيقي، شكل الشاشات المعاد تصميمها على الجهاز. مشاهدات بلوجر لكل مقال غير متاحة في API v3 فلا تدخل في الأداء.
 - لم تُجرَّب حياً وصفات فيسبوك/X/ثريدز/لينكدإن (محددات تخمينية + `recipe doctor` يسجل أزرار الصفحة عند الفشل).
 - لم يُجرَّب حياً: مصادر الصور المفتاحية وGitHub Models (MockWebServer فقط).
 - Media: `tools/media` (SVG) ؛ الفيديو من sajed-brain/video-identity/film.

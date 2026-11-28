@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.sajed.articlestudio.MainActivity
 import com.sajed.articlestudio.data.ArticleDao
@@ -66,6 +67,9 @@ class ScreensRunTest {
                 siteId = sites.activeId.value, remoteUrl = if (i < 20) "https://b.example/p/$i.html" else ""))
             if (i < 20) share.enqueue(aid, sites.activeId.value, "https://b.example/p/$i.html", a.title, null, PubState.Live, now = 0)
         }
+        val bs = share.addAccount("bluesky", "بلوسكي", mapOf("handle" to "me.bsky.social"), "pw").also { social.markOk(it, 1) }
+        social.upsertAccount(social.account(bs)!!.copy(mode = "approve", approveMin = 0))
+        (0 until 3).forEach { i -> arts.byId((i + 1).toLong())?.let { share.enqueue(it.id, sites.activeId.value, "https://b.example/p/$i.html", it.title, null, PubState.Live, now = 0) } }
         check(id.isNotEmpty())
     }
 
@@ -86,17 +90,22 @@ class ScreensRunTest {
         text("مقال تجريبي رقم 25").performClick(); shot("05_article_detail"); back()
         text("جاهزة").performClick(); settle(); text("مقال تجريبي رقم 21").assertExists(); text("الكل").performClick(); settle()
         text("لوحة").performClick(); shot("06_articles_board")
+        text("تقويم").performClick(); shot("06b_articles_calendar")
+        text("قائمة").performClick(); settle()
+        text("مقال تجريبي رقم 20 ").performClick(); shot("06c_article_share_preview"); back()
 
         desc("المنصات").performClick(); shot("07_platforms")
         text("تيليغرام").performClick(); shot("08_platform_page")
         text("نشر الكل").performClick(); shot("09_publish_all_sheet"); back()
         desc("إعدادات المنصة").performClick(); shot("10_platform_settings"); back(); back()
+        text("بلوسكي").performClick(); shot("10b_platform_approval"); back()
 
         desc("المزيد").performClick(); shot("11_more")
         text("التشغيل وسجل العمليات").performClick(); shot("12_run"); back()
         text("المواقع").performClick(); shot("13_sites"); back()
         text("المزودون").performClick(); shot("14_providers"); back()
         text("النشر والملفات").performClick(); shot("15_publish"); back()
-        text("الرؤى والمراجعة").performClick(); shot("16_insights"); back()
+        text("الرؤى والمراجعة").performClick(); shot("16_insights")
+        rule.onAllNodesWithText("الأداء").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); shot("17_insights_performance"); back()
     }
 }

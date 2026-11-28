@@ -168,6 +168,8 @@ fun PlatformPage(platform: String, initialTab: Int, pipe: PipeViewModel, go: (St
                         Text(j.title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (j.forced && j.status == "pending") PTag("فوري", Tone.Red)
+                            if (j.kind == "reshare") PTag("معاد ${j.round}/3", Tone.Gold)
+                            if (j.approval == "pending" || j.approval == "notified") PTag("بانتظار اعتمادك", Tone.Red)
                             if (j.status == "running") PTag("يُرسل", Tone.Gold)
                             Text(when (j.status) {
                                 "done" -> "نُشر ${(hm(j.doneAt)).toString().ltr()}"; "skipped" -> "تُخطّي"
@@ -260,6 +262,38 @@ fun PlatformSettings(platform: String, go: (String) -> Unit, onBack: () -> Unit,
                 PRow("قواعد النشر التلقائي", "السقف اليومي والفاصل وساعات النشر والحذف", { editing = a })
                 PDivider()
                 PRow("الحساب مفعّل", "", trail = { PToggle(a.enabled) { vm.toggle(a) } }, chevron = false)
+            }
+        }
+        items(mine, key = { "m" + it.id }) { a ->
+            PSection("${a.label}: الاعتماد وإعادة النشر")
+            PGroup {
+                PRow("المعاينة قبل النشر", if (a.mode == "approve") "يصلك إشعار بالنص والصورة لكل مقال قبل نشره" else "ينشر وحده فور جاهزية المقال", trail = { PToggle(a.mode == "approve") { on -> vm.update(a.copy(mode = if (on) "approve" else "auto")) } }, chevron = false)
+                if (a.mode == "approve") {
+                    PDivider()
+                    Column(Modifier.padding(14.dp)) {
+                        Text("إن لم تعتمد خلال", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        VSpace(6)
+                        val opts = listOf(15, 30, 60, 120, 0)
+                        PSeg(opts.map { if (it == 0) "لا تنشر" else "$it د" }, opts.indexOf(a.approveMin).coerceAtLeast(0)) { vm.update(a.copy(approveMin = opts[it])) }
+                    }
+                }
+                PDivider()
+                Column(Modifier.padding(14.dp)) {
+                    Text("إعادة نشر المقالات الدائمة يومياً (بعد 45 يوماً، حتى 3 مرات، بعنوان جديد، خارج السقف)", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    VSpace(6)
+                    PSeg(listOf("متوقف", "1", "2", "3"), a.resharePerDay.coerceIn(0, 3)) { vm.update(a.copy(resharePerDay = it)) }
+                }
+            }
+        }
+        item {
+            PSection("الجدولة الموزونة")
+            val smart by vm.smart.collectAsStateWithLifecycle()
+            val explain by vm.explain.collectAsStateWithLifecycle()
+            androidx.compose.runtime.LaunchedEffect(platform) { vm.loadExplain(platform) }
+            PGroup {
+                PRow("ساعات النشاط للقديم والمعاد", if (smart[platform] != false) explain else "متوقفة: يُنشر القديم والمعاد في أقرب وقت داخل نافذة ساعاتك", trail = { PToggle(smart[platform] != false) { vm.setSmart(platform, it) } }, chevron = false)
+                PDivider()
+                PRow("المقالات الجديدة", "تُشارك فور نشرها دائماً، داخل نافذة ساعاتك وسقفك", chevron = false)
             }
         }
         item { Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { PGhost("ربط حساب آخر", Icons.Plus, { adding = true }, Modifier.fillMaxWidth()) } }

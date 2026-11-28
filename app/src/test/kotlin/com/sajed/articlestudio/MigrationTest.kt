@@ -75,4 +75,15 @@ class MigrationTest {
         db.query("SELECT forced FROM share_jobs").use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
         db.close()
     }
+
+    @Test fun migrate7To8AddsDatesApprovalReshareAndMetrics() {
+        helper.createDatabase("t8", 7).use { db ->
+            db.execSQL("INSERT INTO share_jobs (article_id, site_id, account_id, platform, url, title, text, status, attempts, run_at, done_at, error, post_url, created_at, forced) VALUES (1,'d','a','x','u','t','','done',0,1,0,'','',1,0)")
+        }
+        val db = helper.runMigrationsAndValidate("t8", 8, true, *Migrations.ALL)
+        db.query("SELECT kind, round, approval, post_ref FROM share_jobs").use { it.moveToFirst(); assertEquals("new", it.getString(0)); assertEquals(0, it.getInt(1)); assertEquals("auto", it.getString(2)); assertEquals("", it.getString(3)) }
+        db.execSQL("INSERT INTO share_jobs (article_id, site_id, account_id, platform, url, title, text, status, attempts, run_at, done_at, error, post_url, created_at, forced, kind, round) VALUES (1,'d','a','x','u','t','','pending',0,1,0,'','',1,0,'reshare',1)")
+        db.query("SELECT COUNT(*) FROM share_jobs").use { it.moveToFirst(); assertEquals(2, it.getInt(0)) }
+        db.close()
+    }
 }

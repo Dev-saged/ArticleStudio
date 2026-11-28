@@ -85,6 +85,7 @@ class OffTopicException(message: String) : Exception(message)
 class Generator @Inject constructor(
     private val engine: ProviderEngine, private val http: OkHttpClient,
     private val bus: RunBus, private val history: HistoryStore, private val data: StudioData, private val news: NewsSources,
+    private val perf: Performance? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -126,7 +127,8 @@ class Generator @Inject constructor(
         val usr = "المطلوب $n مواضيع متنوعة ومختلفة تماماً.\n" + (if (useNews)
             "اختر المواضيع من الأخبار الحديثة التالية. الخانة الأخيرة = رقم خبر أو عدة أرقام لأخبار تتناول القصة نفسها من مصادر مختلفة (الدمج يرفع جودة المقال)، ولا تكرر قصة. " + (if (site.niche == "sport") "خصّص ثلث المواضيع على الأقل لكرة القدم العربية (الدوري السعودي والمصري والمنتخبات العربية واللاعبون العرب) متى توفرت أخبارها." else "قدّم ما يهم ${site.nicheDef.reader} أولاً وتجاهل الأخبار الخارجة عن تخصص المدونة.") + " يجوز أن يكون ربعها شروحاً دائمة وآخر خانتها -.\n" + news.mapIndexed { i, x -> "$i. [${x.s}] ${x.h} — ${clamp(x.d, 120)}" }.joinToString("\n")
         else "اجعلها شروحاً وأدلة ومقارنات دائمة في مجال ${site.topicLabel}" + (if (site.keywords.isNotEmpty()) " (محاور: ${site.keywords.joinToString("، ")})" else "") + " لا ترتبط بخبر محدد، وآخر خانة دائماً -.") +
-            "\nتجنب هذه العناوين المنشورة سابقاً:\n" + avoid.take(60).joinToString(" | ")
+            "\nتجنب هذه العناوين المنشورة سابقاً:\n" + avoid.take(60).joinToString(" | ") +
+            (runCatching { perf?.hints(site.id)?.prompt(n) }.getOrNull().orEmpty())
         try {
             var plan = emptyList<Topic>()
             val r = engine.chat(listOf(ChatMessage("system", sys), ChatMessage("user", usr)), ChatOpts(temp = 0.8, max = 2500, validate = { t ->

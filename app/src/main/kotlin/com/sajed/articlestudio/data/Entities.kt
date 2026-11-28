@@ -24,6 +24,8 @@ data class ArticleEntity(
     @ColumnInfo(name = "site_id", defaultValue = "'default'") val siteId: String = "default",
     @ColumnInfo(defaultValue = "0") val quality: Int = 0,
     @ColumnInfo(name = "remote_url", defaultValue = "''") val remoteUrl: String = "",
+    /** موعد النشر على بلوجر (ميلي ثانية): 0 مجهول، -1 تعذّر معرفته. */
+    @ColumnInfo(name = "published_at", defaultValue = "0") val publishedAt: Long = 0,
 )
 
 /** state: running | paused | done. topics: خطة المواضيع JSON، next: فهرس الموضوع التالي. */

@@ -33,7 +33,7 @@ data class PlatformSum(val id: String, val waiting: Int, val needs: Int, val don
 data class NeedItem(val kind: String, val title: String, val sub: String, val ref: String = "")
 
 data class Overview(
-    val ready: Int = 0, val published: Int = 0, val stuck: Int = 0, val failed: Int = 0, val total: Int = 0,
+    val ready: Int = 0, val scheduled: Int = 0, val published: Int = 0, val accountsOk: Boolean = false, val stuck: Int = 0, val failed: Int = 0, val total: Int = 0,
     val platforms: List<PlatformSum> = emptyList(), val waiting: Int = 0, val needsShare: Int = 0, val doneToday: Int = 0,
     val needs: List<NeedItem> = emptyList(),
 )
@@ -41,7 +41,10 @@ data class Overview(
 @HiltViewModel
 class PipeViewModel @Inject constructor(
     arts: ArticleDao, reviews: ReviewDao, private val share: ShareStore, val sites: SiteStore, val updater: Updater, val diag: DiagReporter,
+    private val gh: com.sajed.articlestudio.data.GitHubSettings,
 ) : ViewModel() {
+    val githubOk get() = gh.token.isNotBlank() && gh.repo.isNotBlank()
+
     /** هل التطبيق مستثنى من توفير البطارية؟ يُحدَّث عند العودة للتطبيق. */
     val bgOk = MutableStateFlow(true)
     fun checkBackground(ctx: Context) { bgOk.value = Background.exempt(ctx) }
@@ -86,7 +89,8 @@ class PipeViewModel @Inject constructor(
             if (unrated > 0) add(NeedItem("review", "$unrated مقال بانتظار تقييمك", "من «الرؤى والمراجعة»"))
         }
         Overview(
-            ready = mine.count { it.status == "ready" }, published = mine.count { it.remoteUrl.isNotEmpty() }, stuck = mine.count { it.status == "exported" && it.remoteUrl.isEmpty() },
+            ready = mine.count { it.status == "ready" }, scheduled = mine.count { it.remoteUrl.isNotEmpty() && it.publishedAt > System.currentTimeMillis() },
+            published = mine.count { it.remoteUrl.isNotEmpty() && it.publishedAt <= System.currentTimeMillis() }, accountsOk = accounts.any { it.enabled && it.status == "ok" }, stuck = mine.count { it.status == "exported" && it.remoteUrl.isEmpty() },
             failed = mine.count { it.status == "failed" }, total = mine.size, platforms = plats, waiting = plats.sumOf { it.waiting }, needsShare = plats.sumOf { it.needs },
             doneToday = done.count { it.doneAt >= today }, needs = needs,
         )

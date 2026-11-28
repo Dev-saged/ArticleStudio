@@ -75,13 +75,3 @@ fun MoreScreen(pipe: PipeViewModel, isDark: Boolean, onToggleTheme: () -> Unit, 
         }
     }
 }
-
-/** شريط رجوع للشاشات القديمة التي لها عناوينها الخاصة. */
-@Composable
-fun BackStrip(onBack: () -> Unit, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(start = 16.dp, top = 8.dp)) { PIcon(Icons.Back, "رجوع", onBack) }
-        Box(Modifier.weight(1f).padding(bottom = 84.dp)) { content() }
-    }
-}
-

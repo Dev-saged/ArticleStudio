@@ -28,10 +28,17 @@ data class SocialAccountEntity(
     @ColumnInfo(name = "last_ok_at") val lastOkAt: Long,
     val extra: String,
     @ColumnInfo(name = "created_at") val createdAt: Long,
+    /** auto: ينشر وحده؛ approve: يرسل معاينة ويُنشر بعد الاعتماد أو انقضاء المهلة. */
+    @ColumnInfo(defaultValue = "'auto'") val mode: String = "auto",
+    /** مهلة الاعتماد بالدقائق؛ 0 = لا ينشر بلا اعتماد. */
+    @ColumnInfo(name = "approve_min", defaultValue = "60") val approveMin: Int = 60,
+    /** حصة إعادة نشر المقالات الدائمة يومياً (0 يوقفها). */
+    @ColumnInfo(name = "reshare_per_day", defaultValue = "1") val resharePerDay: Int = 1,
 )
 
 /** status: pending | running | done | failed | needs_you | skipped */
-@Entity(tableName = "share_jobs", indices = [Index(value = ["article_id", "account_id"], unique = true), Index(value = ["status", "run_at"])])
+/** kind: new | reshare (round = رقم مرة الإعادة). approval: auto | pending | notified | approved. */
+@Entity(tableName = "share_jobs", indices = [Index(value = ["article_id", "account_id", "round"], unique = true), Index(value = ["status", "run_at"])])
 data class ShareJobEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     @ColumnInfo(name = "article_id") val articleId: Long,
@@ -49,6 +56,25 @@ data class ShareJobEntity(
     @ColumnInfo(name = "post_url") val postUrl: String = "",
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(defaultValue = "0") val forced: Boolean = false,
+    @ColumnInfo(defaultValue = "'new'") val kind: String = "new",
+    @ColumnInfo(defaultValue = "0") val round: Int = 0,
+    @ColumnInfo(defaultValue = "'auto'") val approval: String = "auto",
+    /** معرّف المنشور لدى المنصة لقياس التفاعل (at-uri في بلوسكي). */
+    @ColumnInfo(name = "post_ref", defaultValue = "''") val postRef: String = "",
+)
+
+/** تفاعل مقاس لمنشور (حيث تتيحه المنصة: بلوسكي). */
+@Entity(tableName = "share_metrics", indices = [Index(value = ["job_id"], unique = true)])
+data class MetricEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "job_id") val jobId: Long,
+    @ColumnInfo(name = "article_id") val articleId: Long,
+    val platform: String,
+    val likes: Int = 0,
+    val reposts: Int = 0,
+    val replies: Int = 0,
+    @ColumnInfo(name = "posted_at") val postedAt: Long,
+    @ColumnInfo(name = "measured_at") val measuredAt: Long,
 )
 
 @Dao
@@ -95,8 +121,36 @@ interface SocialDao {
     @Update
     suspend fun updateJob(j: ShareJobEntity)
 
-    @Query("SELECT COUNT(*) FROM share_jobs WHERE account_id = :accountId AND status = 'done' AND done_at >= :since")
+    /** المنشورات الجديدة فقط تُحسب من السقف اليومي؛ لإعادة النشر حصتها المستقلة. */
+    @Query("SELECT COUNT(*) FROM share_jobs WHERE account_id = :accountId AND status = 'done' AND kind = 'new' AND done_at >= :since")
     suspend fun doneSince(accountId: String, since: Long): Int
+
+    @Query("SELECT COUNT(*) FROM share_jobs WHERE account_id = :accountId AND kind = 'reshare' AND status IN ('done','pending','running') AND created_at >= :since")
+    suspend fun reshareSince(accountId: String, since: Long): Int
+
+    @Query("SELECT * FROM share_jobs WHERE article_id = :articleId AND account_id = :accountId ORDER BY round ASC")
+    suspend fun sharesOf(articleId: Long, accountId: String): List<ShareJobEntity>
+
+    @Query("SELECT a.id AS id, a.title AS title, a.site_id AS siteId, a.remote_url AS remoteUrl, CASE WHEN a.published_at > 0 THEN a.published_at ELSE a.updated_at END AS publishedAt, a.quality AS quality, a.labels AS labels FROM articles a JOIN jobs j ON j.id = a.job_id WHERE a.remote_url LIKE 'http%' AND a.status NOT IN ('failed','duplicate') AND (j.mode IN ('Evergreen','Mine','evergreen','mine') OR a.labels LIKE '%شروحات%')")
+    suspend fun evergreen(): List<EvergreenRow>
+
+    @Query("UPDATE share_jobs SET approval = 'approved', run_at = :now WHERE article_id = :articleId AND approval IN ('pending','notified') AND status = 'pending'")
+    suspend fun approveArticle(articleId: Long, now: Long): Int
+
+    @Query("SELECT * FROM share_jobs WHERE status = 'done' AND post_ref != '' AND platform = :platform AND done_at >= :since")
+    suspend fun measurable(platform: String, since: Long): List<ShareJobEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putMetric(m: MetricEntity)
+
+    @Query("SELECT * FROM share_metrics")
+    suspend fun metrics(): List<MetricEntity>
+
+    @Query("SELECT run_at FROM share_jobs WHERE account_id = :accountId AND status IN ('pending','running')")
+    suspend fun pendingTimes(accountId: String): List<Long>
+
+    @Query("SELECT * FROM share_metrics")
+    fun observeMetrics(): Flow<List<MetricEntity>>
 
     @Query("SELECT COALESCE(MAX(done_at), 0) FROM share_jobs WHERE account_id = :accountId AND status = 'done'")
     suspend fun lastDone(accountId: String): Long
@@ -165,3 +219,6 @@ data class PlatformStat(val platform: String, val status: String, val n: Int, va
 
 /** منشور تمّ (للمنحنى الأسبوعي). */
 data class DoneMark(val platform: String, val doneAt: Long)
+
+/** مقال دائم مرشح لإعادة النشر. */
+data class EvergreenRow(val id: Long, val title: String, val siteId: String, val remoteUrl: String, val publishedAt: Long, val quality: Int, val labels: String)

@@ -108,6 +108,11 @@ class SocialViewModel @Inject constructor(
     fun skip(id: Long) = viewModelScope.launch { store.skip(id) }
     fun setText(id: Long, text: String) = viewModelScope.launch { store.setText(id, text); _msg.value = "حُفظ النص" }
     fun clearMsg() { _msg.value = "" }
+    val smart = store.smart
+    fun setSmart(p: String, on: Boolean) = store.setSmart(p, on)
+    private val _explain = MutableStateFlow("")
+    val explain: StateFlow<String> = _explain.asStateFlow()
+    fun loadExplain(p: String) = viewModelScope.launch { _explain.value = store.explainSchedule(p) }
     fun page(platform: String, tab: Int, page: Int) = store.page(platform, tab, page)
     fun runNow() = run { val n = runner.tick(); "عولجت $n مهمة" }
 

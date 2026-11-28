@@ -77,11 +77,13 @@ fun PipeHome(home: HomeViewModel, pipe: PipeViewModel, go: (String) -> Unit, onA
                 Row(Modifier.padding(vertical = 14.dp, horizontal = 6.dp)) {
                     Stage("قيد التوليد", s.remaining, c.red, s.running, Modifier.weight(1f)) { go("run") }
                     StageSep(); Stage("جاهزة", o.ready, c.text, false, Modifier.weight(1f)) { onArticles("ready") }
+                    StageSep(); Stage("مجدولة", o.scheduled, c.text, false, Modifier.weight(1f)) { onArticles("scheduled") }
                     StageSep(); Stage("منشورة", o.published, c.text, false, Modifier.weight(1f)) { onArticles("published") }
                     StageSep(); Stage("للمشاركة", o.waiting, c.goldText, true, Modifier.weight(1f)) { onPlatforms() }
                 }
             }
         }
+        item("ready") { Readiness(s, o, site, pipe.githubOk, go) }
         item("upd") { Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { UpdateCard(pipe.updater) } }
         item("cta") {
             Column(Modifier.padding(horizontal = 16.dp).stagger(1)) {
@@ -156,6 +158,31 @@ fun PipeHome(home: HomeViewModel, pipe: PipeViewModel, go: (String) -> Unit, onA
         }
         VSpace(12)
         PGhost("إضافة موقع أو تعديله", Icons.Plus, { siteOpen = false; go("sites") }, Modifier.fillMaxWidth())
+    }
+}
+
+/** جاهزية التشغيل: خمسة شروط ليعمل الخط كاملاً، كل منها بزر يأخذك إليه؛ تختفي البطاقة عند اكتمالها. */
+@Composable
+private fun Readiness(s: HomeUiState, o: Overview, site: com.sajed.articlestudio.engine.SiteConfig?, github: Boolean, go: (String) -> Unit) {
+    val c = AppTheme.colors
+    val steps = listOf(
+        Triple("مزود كتابة يعمل", s.provReady > 0, "providers"),
+        Triple("موقع برابط مدونة", site?.url?.startsWith("http") == true, "sites"),
+        Triple("ربط النشر على بلوجر", site?.pubMode == "google" && site.googleAccount.isNotBlank(), "publish"),
+        Triple("توكن GitHub للصور والتقارير", github, "publish"),
+        Triple("حساب منصة جاهز", o.accountsOk, "add-account"),
+    )
+    val done = steps.count { it.second }
+    if (done == steps.size) return
+    PCard(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+        Row(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PRing(done / steps.size.toFloat(), 40.dp, 4.dp, c.goldText, "$done/${steps.size}")
+            Column(Modifier.weight(1f)) {
+                Text("جاهزية التشغيل", style = MaterialTheme.typography.titleMedium, color = c.text)
+                Text("أكمل الناقص ليعمل التوليد والنشر والمشاركة وحدها", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            }
+        }
+        steps.filter { !it.second }.forEach { (t, _, r) -> PRow(t, "", { go(r) }, lead = { PLogo(Icons.Warning, c.goldText, 30.dp) }) }
     }
 }
 

@@ -80,12 +80,15 @@ class DiagReporter @Inject constructor(@ApplicationContext private val ctx: Cont
     }
 
     /** يسجّل إخفاق نشر على منصة مع تشخيص الصفحة (الأزرار الظاهرة والرابط) للرفع لاحقاً. */
-    fun recordShare(platform: String, code: String, message: String, diag: String, title: String, now: Long = System.currentTimeMillis()) {
+    fun recordShare(platform: String, code: String, message: String, diag: String, title: String, now: Long = System.currentTimeMillis()) = record("share-$platform", code, message, diag, title, now)
+
+    /** يسجّل إخفاقاً في أي مرحلة (share-x، generate، blogger) للرفع لاحقاً. */
+    fun record(area: String, code: String, message: String, detail: String, title: String, now: Long = System.currentTimeMillis()) {
         val j = buildJsonObject {
-            put("at", now); put("version", BuildConfig.VERSION_NAME); put("platform", platform); put("code", code)
-            put("message", message.take(400)); put("title", title.take(120)); put("diag", diag.take(6000))
+            put("at", now); put("version", BuildConfig.VERSION_NAME); put("area", area); put("code", code)
+            put("message", message.take(400)); put("title", title.take(120)); put("detail", detail.take(6000))
         }
-        File(outDir, "share-$platform-${DiagRules.stamp(now)}.json").writeText(DiagRules.scrub(j.toString()))
+        File(outDir, "$area-${DiagRules.stamp(now)}.json").writeText(DiagRules.scrub(j.toString()))
         trim()
     }
 

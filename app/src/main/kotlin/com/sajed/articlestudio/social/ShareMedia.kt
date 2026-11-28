@@ -19,6 +19,13 @@ interface MediaSource {
     suspend fun image(articleId: Long, pageUrl: String, html: String): File?
     /** يحذف الصور الأقدم من 3 أيام. */
     fun clean(now: Long)
+    /** صورة مصممة بقالب الموقع بمقاس المنصة (إنستغرام عمودية، والبقية أفقية)، أو null. */
+    suspend fun platformImage(articleId: Long, platform: String): File? = null
+}
+
+/** مقاسات الصور لكل منصة. */
+object ImageSpecs {
+    fun size(platform: String): Pair<Int, Int> = when (platform) { "instagram" -> 1080 to 1350; else -> 1200 to 630 }
 }
 
 object MediaRules {
@@ -36,8 +43,13 @@ object MediaRules {
 }
 
 @Singleton
-class ShareMedia @Inject constructor(@ApplicationContext private val ctx: Context, private val http: OkHttpClient) : MediaSource {
+class ShareMedia @Inject constructor(
+    @ApplicationContext private val ctx: Context, private val http: OkHttpClient, private val arts: com.sajed.articlestudio.data.ArticleDao,
+    private val renderer: com.sajed.articlestudio.engine.ImageRenderer, private val sites: com.sajed.articlestudio.engine.SiteStore,
+) : MediaSource {
     private val dir get() = File(ctx.filesDir, "share-media").also { it.mkdirs() }
+    /** مجلد صور المشاركة (لعرض المعاينة). */
+    val dirPath: File get() = dir
 
     private suspend fun get(url: String): ByteArray? = runCatching {
         http.newCall(Request.Builder().url(url).build()).await().use { r -> if (r.isSuccessful) r.body?.bytes() else null }
@@ -54,6 +66,18 @@ class ShareMedia @Inject constructor(@ApplicationContext private val ctx: Contex
         val scaled = if (bmp.width > 1080) Bitmap.createScaledBitmap(bmp, 1080, (bmp.height * 1080f / bmp.width).toInt().coerceAtLeast(1), true) else bmp
         f.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 88, it) }
         if (scaled !== bmp) scaled.recycle(); bmp.recycle()
+        f.takeIf { it.length() > 1_000 }
+    }
+
+    override suspend fun platformImage(articleId: Long, platform: String): File? = withContext(Dispatchers.IO) {
+        val f = File(dir, "$articleId-$platform.jpg")
+        if (f.exists() && f.length() > 1_000) return@withContext f
+        val e = arts.byId(articleId) ?: return@withContext null
+        val a = runCatching { com.sajed.articlestudio.engine.AppJson.decodeFromString(com.sajed.articlestudio.engine.Article.serializer(), e.data) }.getOrNull() ?: return@withContext null
+        val site = sites.get(e.siteId)
+        val bmp = runCatching { if (platform == "instagram") renderer.portraitBitmap(a, site) else renderer.coverBitmap(a, site) }.getOrNull() ?: return@withContext null
+        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        bmp.recycle()
         f.takeIf { it.length() > 1_000 }
     }
 
