@@ -4,8 +4,8 @@
 
 <!-- repomap:auto:start (tools/repomap.py — لا تعدّل يدوياً) -->
 ## Code index (auto)
-> 149 ملفاً · 17689 سطراً. للتفاصيل: Grep باسم الرمز ثم Read بنطاق أسطر، لا تقرأ الملفات الكبيرة كاملة.
-> الأكبر: 7.json 549 · package-lock.json 544 · 6.json 542 · Sites.kt 449 · ShareTest.kt 416 · recipes.json 412 · Kit.kt 371 · Export.kt 338
+> 154 ملفاً · 18196 سطراً. للتفاصيل: Grep باسم الرمز ثم Read بنطاق أسطر، لا تقرأ الملفات الكبيرة كاملة.
+> الأكبر: 7.json 549 · package-lock.json 544 · 6.json 542 · Sites.kt 449 · ShareTest.kt 443 · recipes.json 412 · Kit.kt 371 · Export.kt 338
 
 ### ./
 - CLAUDE.md (44)
@@ -20,7 +20,7 @@
 - repomap.yml (41)
 - unpack-zip.yml (79)
 ### app/
-- build.gradle.kts (89)
+- build.gradle.kts (91)
 ### app/schemas/com.sajed.articlestudio.data.AppDb/
 - 1.json (139)
 - 2.json (181)
@@ -30,14 +30,14 @@
 - 6.json (542)
 - 7.json (549)
 ### app/src/main/
-- AndroidManifest.xml (46)
+- AndroidManifest.xml (47)
 ### app/src/main/assets/
 - studio-data.json (1)
 ### app/src/main/assets/social/
 - automation.js (154)
 - recipes.json (412)
 ### app/src/main/kotlin/com/sajed/articlestudio/
-- App.kt (28): App
+- App.kt (32): App
 - BrandConfig.kt (40): BrandConfig
 - MainActivity.kt (45): MainActivity
 ### app/src/main/kotlin/com/sajed/articlestudio/data/
@@ -53,8 +53,9 @@
 ### app/src/main/kotlin/com/sajed/articlestudio/engine/
 - AutoPipeline.kt (54): interface, AutoPipeline, PipelineModule
 - AutoRun.kt (95): AutoPlan, AutoRunner, AutoScheduler, AutoEntry, AutoWorker
-- Backup.kt (80): BackupFile, ReviewBackup, BackupManager
+- Backup.kt (104): BackupFile, AccountBackup, ReviewBackup, BackupManager
 - BlogIndex.kt (81): BlogPost, BlogIndex
+- Diag.kt (125): CrashInfo, DiagRules, DiagReporter
 - ExportManager.kt (232): ExportSummary, ExportFile, ExportUi, ExportManager
 - ExportNaming.kt (28): ExportNaming
 - GenerationService.kt (103): GenerationService
@@ -91,11 +92,12 @@
 - Platforms.kt (23): PlatformSpec, Platforms
 - Publishers.kt (147): ShareException, ShareResult, Post, SocialPublisher, extraOf, JsonObject.s, TelegramPublisher +1
 - Recipes.kt (72): RecipeRules, RecipeStore
+- SessionWatch.kt (70): SessionWatch, WatchEntry, WatchScheduler, WatchWorker
 - ShareMedia.kt (64): MediaSource, MediaRules, ShareMedia
-- ShareRunner.kt (174): HookSource, ShareWriter, ShareNotifier, ShareRunner, WebSessionPublisher
+- ShareRunner.kt (176): HookSource, ShareWriter, ShareNotifier, ShareRunner, WebSessionPublisher
 - ShareStore.kt (169): ShareStore
 - ShareText.kt (104): ShareText, ShareRules
-- ShareWorker.kt (72): ShareScheduler, ShareEntry, ShareWorker
+- ShareWorker.kt (73): ShareScheduler, ShareEntry, ShareWorker
 - SocialModule.kt (22): SocialModule
 - WebAutomator.kt (183): AutoOutcome, WebAutomator
 ### app/src/main/kotlin/com/sajed/articlestudio/ui/
@@ -111,10 +113,10 @@
 - AppNav.kt (177): AppNav
 ### app/src/main/kotlin/com/sajed/articlestudio/ui/pipe/
 - Articles.kt (304): ArticleRow.matches, ArticleHubViewModel, ArticlesHub, QualityTag, ArticleLine
-- Home.kt (309): hm, PipeHome, StageSep, Stage, PlatformCard, RunScreen, NeedsScreen
+- Home.kt (331): hm, PipeHome, StageSep, Stage, PlatformCard, RunScreen, NeedsScreen
 - Kit.kt (371): platformIcon, Tone, PCard, PTop, PIcon, PRing, PSpark +24
-- More.kt (82): MoreScreen, BackStrip
-- PipeViewModel.kt (80): PlatformSum, NeedItem, Overview, PipeViewModel
+- More.kt (88): MoreScreen, BackStrip
+- PipeViewModel.kt (110): PlatformSum, NeedItem, Overview, PipeViewModel, Background
 - Platforms.kt (278): PlatformsHub, PlatformPage, PlatformSettings
 ### app/src/main/kotlin/com/sajed/articlestudio/ui/screens/
 - Articles.kt (75): ArticleItem, ArticlesViewModel
@@ -148,6 +150,8 @@
 - MigrationTest.kt (79): MigrationTest
 ### app/src/test/kotlin/com/sajed/articlestudio/engine/
 - AutoRunTest.kt (40): AutoRunTest
+- BackupCodecTest.kt (23): BackupCodecTest
+- DiagTest.kt (63): DiagTest
 - EngineTest.kt (83): EngineTest
 - Fixtures.kt (14): sampleArticle
 - GateTest.kt (33): GateTest
@@ -165,12 +169,13 @@
 - SiteTest.kt (94): SiteTest
 - V3Test.kt (114): V3Test
 ### app/src/test/kotlin/com/sajed/articlestudio/social/
-- ShareTest.kt (416): ShareTest
+- ShareTest.kt (443): ShareTest
 ### app/src/test/kotlin/com/sajed/articlestudio/ui/
 - PipeLookTest.kt (111): PipeLookTest
+- ScreensRunTest.kt (103): ScreensRunTest
 ### docs/
 - publishing.md (20)
-- repo-map.md (58)
+- repo-map.md (62)
 ### docs/design/ui-c/
 - b1.html (79)
 - b2.html (91)
