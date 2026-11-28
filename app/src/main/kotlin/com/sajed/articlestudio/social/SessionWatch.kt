@@ -49,12 +49,15 @@ class SessionWatch @Inject constructor(
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
-interface WatchEntry { fun watchSessions(): SessionWatch; fun watchDiag(): DiagReporter }
+interface WatchEntry { fun watchSessions(): SessionWatch; fun watchDiag(): DiagReporter; fun watchPublish(): com.sajed.articlestudio.engine.PublishManager; fun watchMetrics(): Metrics }
 
 object WatchScheduler {
     fun ensure(ctx: Context) {
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("session-watch", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<WatchWorker>(24, TimeUnit.HOURS, 3, TimeUnit.HOURS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+        WorkManager.getInstance(ctx).enqueueUniqueWork("watch-once", androidx.work.ExistingWorkPolicy.KEEP,
+            androidx.work.OneTimeWorkRequestBuilder<WatchWorker>().setInitialDelay(2, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
     }
 }
@@ -64,6 +67,8 @@ class WatchWorker(private val ctx: Context, p: WorkerParameters) : CoroutineWork
         val e = EntryPointAccessors.fromApplication(ctx, WatchEntry::class.java)
         runCatching { e.watchSessions().run() }
         runCatching { e.watchDiag().flush() }
+        runCatching { repeat(10) { if (e.watchPublish().fillDates() == 0) return@runCatching } }
+        runCatching { e.watchMetrics().collect() }
         return Result.success()
     }
 }

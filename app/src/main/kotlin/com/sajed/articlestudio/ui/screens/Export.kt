@@ -135,7 +135,7 @@ class ExportViewModel @Inject constructor(dao: ArticleDao, private val mgr: Expo
 }
 
 @Composable
-fun ExportScreen(vm: ExportViewModel = hiltViewModel()) {
+fun ExportScreen(onBack: () -> Unit = {}, vm: ExportViewModel = hiltViewModel()) {
     val ready by vm.ready.collectAsStateWithLifecycle()
     val stuck by vm.stuck.collectAsStateWithLifecycle()
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -155,13 +155,9 @@ fun ExportScreen(vm: ExportViewModel = hiltViewModel()) {
     var confirm by remember { mutableStateOf<String?>(null) }
     var showFiles by remember { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item("t") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("السجل والنشر", style = MaterialTheme.typography.headlineLarge, color = c.text)
-                Text("بعد التوليد يصدّر التطبيق وينشر تلقائياً؛ هنا تتابع النتائج وملفاتك.", style = MaterialTheme.typography.bodySmall, color = c.muted)
-            }
-        }
+    Column(Modifier.fillMaxSize()) {
+    com.sajed.articlestudio.ui.pipe.PTop("النشر والملفات", "بلوجر، ملفات XML، والمتوقف", onBack)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item("k") {
             Panel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -287,6 +283,7 @@ fun ExportScreen(vm: ExportViewModel = hiltViewModel()) {
                 }
             }
         }
+    }
     }
 }
 

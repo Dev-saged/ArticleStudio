@@ -22,6 +22,7 @@ import com.sajed.articlestudio.engine.RunBus
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import java.time.Instant
 import java.time.ZoneId
@@ -58,6 +59,19 @@ class ShareNotifier @Inject constructor(@ApplicationContext private val ctx: Con
         nm.notify(id, NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
     }
+    /** معاينة مقال بانتظار الاعتماد: «انشر الكل» يعتمد فوراً، والضغط يفتح المقال في التطبيق. */
+    fun approval(articleId: Long, title: String, approveMin: Int) = runCatching {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, "المشاركة الاجتماعية", NotificationManager.IMPORTANCE_DEFAULT))
+        val id = 3000 + articleId.toInt().mod(5000)
+        val open = PendingIntent.getActivity(ctx, id, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_ARTICLE, articleId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val approve = PendingIntent.getBroadcast(ctx, id, Intent(ctx, ShareActionReceiver::class.java).setAction(ShareActionReceiver.APPROVE).putExtra(ShareActionReceiver.ARTICLE, articleId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val body = if (approveMin > 0) "راجع النص والصورة لكل منصة. يُنشر تلقائياً بعد $approveMin دقيقة إن لم تعدّل." else "راجع النص والصورة لكل منصة؛ لن يُنشر قبل اعتمادك."
+        nm.notify(id, NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat).setContentTitle("جاهز للنشر: ${title.take(60)}").setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(open).setAutoCancel(true)
+            .addAction(0, "انشر الكل الآن", approve).addAction(0, "راجع وعدّل", open).build())
+    }
+
     companion object { const val CHANNEL = "share" }
 }
 
@@ -65,6 +79,7 @@ class ShareNotifier @Inject constructor(@ApplicationContext private val ctx: Con
 class ShareRunner(
     private val dao: SocialDao, private val arts: ArticleDao, private val hooks: HookSource,
     private val publisherFor: (SocialAccountEntity) -> SocialPublisher, private val notifier: ShareNotifier, private val bus: RunBus, private val media: MediaSource,
+    private val writer: TextSource? = null,
     private val onFailure: (platform: String, e: ShareException, title: String) -> Unit = { _, _, _ -> },
 ) {
     private val lock = Mutex()
@@ -88,8 +103,31 @@ class ShareRunner(
         } finally { lock.unlock() }
     }
 
-    private suspend fun finish(j: ShareJobEntity, status: String, error: String = "", now: Long, postUrl: String = "", runAt: Long = j.runAt, attempts: Int = j.attempts) =
-        dao.updateJob(j.copy(status = status, error = error.take(900), doneAt = if (status == "done") now else 0, postUrl = postUrl, runAt = runAt, attempts = attempts))
+    private suspend fun finish(j: ShareJobEntity, status: String, error: String = "", now: Long, postUrl: String = "", runAt: Long = j.runAt, attempts: Int = j.attempts, ref: String = j.postRef) =
+        dao.updateJob(j.copy(status = status, error = error.take(900), doneAt = if (status == "done") now else 0, postUrl = postUrl, runAt = runAt, attempts = attempts, postRef = ref))
+
+    private fun pointsOf(a: Article?): List<String> = a?.let { x -> x.facts.map { "${it.v} ${it.c}".trim() } + x.tldr.split('\n', '.', '؛').map { it.trim() }.filter { it.length > 15 } }.orEmpty().take(6)
+
+    /**
+     * يكتب نص كل المنصات المنتظرة لهذا المقال باستدعاء واحد ويحفظه في مهامها (ما لم يُكتب بعد).
+     * لإعادة النشر تُمرَّر الصياغات السابقة ليكتب زاوية مختلفة. بلا مزوّد تُستعمل القوالب.
+     */
+    suspend fun prepareArticle(articleId: Long, now: Long = System.currentTimeMillis()) {
+        val all = dao.jobsOfArticle(articleId)
+        val open = all.filter { it.text.isBlank() && it.status in setOf("pending", "needs_you", "failed") }
+        if (open.isEmpty()) return
+        val entity = arts.byId(articleId)
+        val a = entity?.let { runCatching { AppJson.decodeFromString(Article.serializer(), it.data) }.getOrNull() }
+        val title = open.first().title; val url = open.first().url
+        val avoid = all.filter { it.status == "done" && it.text.isNotBlank() }.map { it.text }
+        val labels = a?.labels.orEmpty(); val pts = pointsOf(a); val desc = a?.desc.orEmpty()
+        val raw = runCatching { writer?.texts(title, desc, pts, url, labels, open.map { it.platform }.toSet(), avoid) }.getOrNull().orEmpty()
+        if (writer == null) return
+        open.forEach { j ->
+            val spec = Platforms.of(j.platform) ?: return@forEach
+            dao.updateJob(j.copy(text = PlatformText.finalFor(spec, raw[j.platform], title, desc, pts, url, labels, if (j.kind == "reshare") avoid else emptyList())))
+        }
+    }
 
     private suspend fun process(j: ShareJobEntity, now: Long) {
         val acc = dao.account(j.accountId) ?: return finish(j, "skipped", "الحساب محذوف", now)
@@ -100,20 +138,32 @@ class ShareRunner(
         val allowed = if (j.forced) now else ShareRules.allowedAt(now, dao.doneSince(acc.id, dayStart(now)), acc.dailyCap, dao.lastDone(acc.id), acc.gapMin, acc.winFrom, acc.winTo, ::hourOf, dayStart(now))
         if (allowed > now) return dao.updateJob(j.copy(runAt = allowed + Random.nextLong(0, 4 * 60_000L)))
 
+        if (j.approval == "pending") {
+            runCatching { prepareArticle(j.articleId, now) }
+            if (Platforms.of(j.platform)?.let { it.needsImage || it.isWeb } == true) runCatching { media.platformImage(j.articleId, j.platform) }
+            val fresh = dao.job(j.id) ?: return
+            val wait = if (acc.approveMin > 0) acc.approveMin * 60_000L else 30 * ShareRules.DAY
+            dao.updateJob(fresh.copy(approval = "notified", runAt = now + wait))
+            notifier.approval(j.articleId, j.title, acc.approveMin)
+            return
+        }
+        if (j.text.isBlank() && writer != null) runCatching { prepareArticle(j.articleId, now) }
+        val current = dao.job(j.id) ?: j
         val entity = arts.byId(j.articleId)
         val article = entity?.let { runCatching { AppJson.decodeFromString(Article.serializer(), it.data) }.getOrNull() }
-        val text = j.text.ifBlank {
+        val text = current.text.ifBlank {
             val hook = ShareText.pick(hooks.hooks(j.title, article?.desc.orEmpty(), article?.labels.orEmpty()), j.title, j.title + " " + article?.desc.orEmpty())
             ShareText.compose(spec, hook, j.url, article?.labels.orEmpty())
         }
-        val image = if (spec.needsImage) (media.image(j.articleId, j.url, entity?.html.orEmpty()) ?: return finish(j, "failed", "لم أجد صورة المقال لـ${spec.name}", now)) else null
-        val running = j.copy(status = "running", attempts = j.attempts + 1, text = text, error = "")
+        val image = if (spec.needsImage) (runCatching { media.platformImage(j.articleId, spec.id) }.getOrNull() ?: media.image(j.articleId, j.url, entity?.html.orEmpty()) ?: return finish(j, "failed", "لم أجد صورة المقال لـ${spec.name}", now))
+            else runCatching { media.platformImage(j.articleId, spec.id) }.getOrNull()
+        val running = current.copy(status = "running", attempts = j.attempts + 1, text = text, error = "")
         dao.updateJob(running)
         val post = Post(text, text.substringBefore("\n\n" + j.url).substringBefore("\n\n").trim(), j.url, image)
         try {
             val r = publisherFor(acc).share(acc, post)
             dao.markOk(acc.id, now)
-            finish(running, "done", "", now, r.postUrl)
+            finish(running, "done", "", now, r.postUrl, ref = r.ref)
             bus.log("شورك «${j.title.take(40)}» على ${spec.name}")
         } catch (e: CancellationException) {
             dao.updateJob(running.copy(status = "needs_you", error = "أُوقفت المهمة أثناء الإرسال؛ تحقق من الحساب"))
@@ -172,4 +222,21 @@ class WebSessionPublisher @Inject constructor(private val automator: WebAutomato
         if (last.code == "timeout") throw ShareException("network", "انتهت المهلة قبل النشر", retry = true, diag = last.diag)
         throw ShareException("ui_changed", last.msg, diag = last.diag)
     }
+}
+
+/** زر «انشر الكل الآن» في إشعار المعاينة. */
+@dagger.hilt.android.AndroidEntryPoint
+class ShareActionReceiver : android.content.BroadcastReceiver() {
+    @Inject lateinit var store: ShareStore
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != APPROVE) return
+        val id = intent.getLongExtra(ARTICLE, -1).takeIf { it > 0 } ?: return
+        val pending = goAsync()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            runCatching { store.approveArticle(id) }
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(3000 + id.toInt().mod(5000))
+            pending.finish()
+        }
+    }
+    companion object { const val APPROVE = "com.sajed.articlestudio.APPROVE_SHARE"; const val ARTICLE = "article" }
 }

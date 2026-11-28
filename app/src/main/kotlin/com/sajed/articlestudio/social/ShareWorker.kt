@@ -45,6 +45,7 @@ class ShareWorker(private val ctx: Context, p: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val e = EntryPointAccessors.fromApplication(ctx, ShareEntry::class.java)
         runCatching { e.shareStore().catchUp() }
+        runCatching { e.shareStore().reshareTick() }
         val now = System.currentTimeMillis()
         if (e.shareDao().due(now, 1).isEmpty()) return Result.success()
         runCatching { setForeground(info()) }

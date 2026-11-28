@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -113,21 +114,23 @@ fun InsightsScreen(onBack: () -> Unit, vm: InsightsViewModel = hiltViewModel()) 
     val busy by vm.busy.collectAsStateWithLifecycle()
     var tab by remember { mutableStateOf(0) }
     var open by remember { mutableStateOf<ReviewEntity?>(null) }
-    Column(Modifier.fillMaxWidth().background(c.bg).statusBarsPadding()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            IconBtn(Icons.Back, "رجوع", { if (open != null) open = null else onBack() })
-            Text("الرؤى والمراجعة", style = MaterialTheme.typography.titleLarge, color = c.text)
-        }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().background(c.bg)) {
+        com.sajed.articlestudio.ui.pipe.PTop("الرؤى والمراجعة", "التقييم والإحصاءات وحلقة الأداء والنسخ الاحتياطي", { if (open != null) open = null else onBack() })
+        val chips = rememberScrollState()
+        // يتبع شريط التبويبات التبويب المختار كي لا يبقى خارج الشاشة
+        LaunchedEffect(tab, chips.maxValue) { chips.animateScrollTo(if (tab >= 2) chips.maxValue else 0) }
+        Row(Modifier.fillMaxWidth().horizontalScroll(chips).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppChip("المراجعات", tab == 0, { tab = 0; open = null })
             AppChip("الإحصاءات", tab == 1, { tab = 1 })
             AppChip("النسخة الاحتياطية", tab == 2, { tab = 2 })
+            AppChip("الأداء", tab == 3, { tab = 3 })
         }
         val sel = open
         when {
             tab == 0 && sel != null -> ReviewDetail(sel, s.siteNames[sel.siteId] ?: sel.siteId, vm.metrics(sel)) { r, t, n -> vm.rate(sel.id, r, t, n); open = null }
             tab == 0 -> ReviewList(s, { open = it })
             tab == 1 -> StatsTab(s)
+            tab == 3 -> com.sajed.articlestudio.ui.pipe.PerformancePanel()
             else -> BackupTab(msg, busy, vm::backupNow, vm::restoreNow)
         }
     }

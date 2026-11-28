@@ -119,8 +119,8 @@
             for (var q = 0; q < ss.length && !inp; q++) { try { inp = document.querySelector(ss[q]); } catch (e) {} }
             if (!inp) await sleep(250);
           }
+          if (!vars.image_b64) { if (st.optional) continue; return report({ s: 'fail', code: 'ui_changed', msg: 'لا صورة للمقال', diag: diag() }); }
           if (!inp) { if (st.optional) continue; return report({ s: 'fail', code: 'ui_changed', msg: 'لم أجد حقل رفع الصورة', diag: diag() }); }
-          if (!vars.image_b64) return report({ s: 'fail', code: 'ui_changed', msg: 'لا صورة للمقال', diag: diag() });
           var bin = atob(vars.image_b64), u8 = new Uint8Array(bin.length);
           for (var b = 0; b < bin.length; b++) u8[b] = bin.charCodeAt(b);
           var dt = new DataTransfer(); dt.items.add(new File([u8], vars.image_name || 'cover.jpg', { type: 'image/jpeg' }));

@@ -26,7 +26,11 @@ enum class PubState { Draft, Live, Scheduled;
 }
 
 class PublishItem(val title: String, val html: String, val labels: List<String>, val at: Instant?)
-class Remote(val id: String, val url: String)
+/** published: موعد النشر لدى بلوجر (ميلي ثانية) إن أعاده، وهو الموعد المجدول للمؤجَّل. */
+class Remote(val id: String, val url: String, val published: Long = 0)
+
+/** يحوّل RFC3339 من بلوجر إلى ميلي ثانية، أو 0. */
+fun bloggerTime(s: String?): Long = runCatching { java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrDefault(0L)
 
 /** auth = يحتاج المستخدم لإعادة الربط؛ retry = خطأ مؤقت يستحق إعادة المحاولة. */
 class PublishException(message: String, val auth: Boolean = false, val retry: Boolean = false) : Exception(message)
@@ -94,20 +98,31 @@ class GooglePublisher(private val http: OkHttpClient, private val token: suspend
 
     private fun remote(text: String): Remote {
         val o = lenient.parseToJsonElement(text).jsonObject
-        return Remote(o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(), o["url"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        return Remote(o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(), o["url"]?.jsonPrimitive?.contentOrNull.orEmpty(), bloggerTime(o["published"]?.jsonPrimitive?.contentOrNull))
+    }
+
+    /** موعد نشر تدوينة من رابطها (لملء تواريخ المقالات القديمة). null عند الخطأ المؤقت، 0 إن لم توجد. */
+    suspend fun publishedOf(url: String): Long? {
+        val id = resolve()
+        val path = runCatching { java.net.URI(url).rawPath }.getOrNull() ?: return 0
+        val u = "$api/blogs/$id/posts/bypath".toHttpUrl().newBuilder().addQueryParameter("path", path).addQueryParameter("fields", "published").build()
+        val (code, text) = exec(http, Request.Builder().url(u).header("Authorization", "Bearer ${token()}").build())
+        if (code == 404) return 0
+        if (code !in 200..299) return null
+        return bloggerTime(runCatching { lenient.parseToJsonElement(text).jsonObject["published"]?.jsonPrimitive?.contentOrNull }.getOrNull())
     }
 
     /** يبحث في آخر التدوينات (منشورة/مسودة/مجدولة) عن عنوان مطابق تماماً. */
     private suspend fun findByTitle(id: String, title: String): Remote? {
         val u = "$api/blogs/$id/posts".toHttpUrl().newBuilder().addQueryParameter("fetchBodies", "false").addQueryParameter("maxResults", "30")
-            .addQueryParameter("orderBy", "published").addQueryParameter("fields", "items(id,url,title)")
+            .addQueryParameter("orderBy", "published").addQueryParameter("fields", "items(id,url,title,published)")
             .addQueryParameter("status", "live").addQueryParameter("status", "draft").addQueryParameter("status", "scheduled").build()
         val (code, text) = exec(http, Request.Builder().url(u).header("Authorization", "Bearer ${token()}").build())
         if (code !in 200..299) return null
         val key = same(title)
         val arr = runCatching { lenient.parseToJsonElement(text).jsonObject["items"] as? kotlinx.serialization.json.JsonArray }.getOrNull() ?: return null
         return arr.map { it.jsonObject }.firstOrNull { same(it["title"]?.jsonPrimitive?.contentOrNull.orEmpty()) == key }
-            ?.let { Remote(it["id"]?.jsonPrimitive?.contentOrNull.orEmpty(), it["url"]?.jsonPrimitive?.contentOrNull.orEmpty()) }
+            ?.let { Remote(it["id"]?.jsonPrimitive?.contentOrNull.orEmpty(), it["url"]?.jsonPrimitive?.contentOrNull.orEmpty(), bloggerTime(it["published"]?.jsonPrimitive?.contentOrNull)) }
     }
 
     private fun same(t: String) = t.replace(Regex("\\s+"), " ").trim()

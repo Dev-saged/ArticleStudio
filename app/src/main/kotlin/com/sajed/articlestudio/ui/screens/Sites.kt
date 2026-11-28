@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -218,7 +219,7 @@ private fun pubSummary(s: SiteConfig) = when (s.pubMode) {
 private fun nicheColor(hue: Int) = Color.hsv(hue.toFloat(), 0.55f, 0.88f)
 
 @Composable
-fun SitesScreen(onGenerate: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
+fun SitesScreen(onGenerate: () -> Unit, onBack: () -> Unit = {}, vm: SitesViewModel = hiltViewModel()) {
     val c = AppTheme.colors
     val sites by vm.store.sites.collectAsStateWithLifecycle()
     val active by vm.store.activeId.collectAsStateWithLifecycle()
@@ -227,16 +228,12 @@ fun SitesScreen(onGenerate: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
     var deleting by remember { mutableStateOf<SiteConfig?>(null) }
     var publishing by remember { mutableStateOf<String?>(null) }
 
+    Column(Modifier.fillMaxSize()) {
+    com.sajed.articlestudio.ui.pipe.PTop("المواقع", "كل موقع بقواعده ومصادره وملفاته المستقلة", onBack)
     LazyColumn(
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item("head") {
-            Column(Modifier.stagger(0)) {
-                Text("لوحة المواقع", style = MaterialTheme.typography.headlineLarge, color = c.text)
-                Text("كل موقع بقواعده ومصادره وملفاته المستقلة", style = MaterialTheme.typography.bodyMedium, color = c.muted)
-            }
-        }
         item("kpi") {
             val all = stats.values
             Row(Modifier.stagger(1), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -253,6 +250,7 @@ fun SitesScreen(onGenerate: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
                 onEdit = { editing = s }, onDelete = { deleting = s }, onPublish = { publishing = s.id },
             )
         }
+    }
     }
 
     publishing?.let { PublishSheet(it, onClose = { publishing = null }) }
@@ -406,8 +404,9 @@ private fun SiteEditor(site: SiteConfig, isNew: Boolean, vm: SitesViewModel, onC
                         Summary("الجمهور", built.audience.ifBlank { "—" }); Summary("الكلمات المفتاحية", built.keywords.size.toString().ltr()); Summary("التصنيفات", built.labels.size.toString().ltr())
                         TextButton({ details = !details }) { Text(if (details) "إخفاء التفاصيل" else "تعديل التفاصيل يدوياً", color = c.goldText) }
                         if (details) SiteForms.details.forEach { sc ->
-                            Text(sc.title, style = MaterialTheme.typography.labelLarge, color = c.goldText)
-                            SchemaForm(sc, values, errors) { k, v -> set(k, if (k == "niche" && isNew) { values = SiteForms.onNicheChanged(values, v); v } else v) }
+                            var open by remember(sc.id) { mutableStateOf(sc.fields.any { errors.containsKey(it.key) }) }
+                            com.sajed.articlestudio.ui.pipe.PRow(sc.title, if (open) "" else sc.fields.joinToString("، ") { it.label }.take(70), { open = !open }, chevron = !open)
+                            if (open) SchemaForm(sc, values, errors) { k, v -> set(k, if (k == "niche" && isNew) { values = SiteForms.onNicheChanged(values, v); v } else v) }
                         }
                     }
                 }

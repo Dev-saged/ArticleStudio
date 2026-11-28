@@ -61,6 +61,7 @@ class JobRunner @Inject constructor(
     private val gen: Generator, private val jobs: JobDao, private val arts: ArticleDao,
     private val bus: RunBus, private val live: LiveStatus, private val blog: BlogIndex, private val sites: SiteStore,
     private val post: PostRun, private val settings: com.sajed.articlestudio.data.GenSettings, private val reviews: ReviewStore,
+    private val diag: DiagReporter? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _states = MutableStateFlow<Map<String, JobUi>>(emptyMap())
@@ -195,6 +196,7 @@ class JobRunner @Inject constructor(
                     }
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     bus.log("فشل الموضوع: " + clamp(e.message, 70), "e")
+                    runCatching { diag?.record("generate", e.javaClass.simpleName, e.message.orEmpty(), DiagRules.stackOf(e).take(3000), t.topic) }
                     arts.upsert(ArticleEntity(jobId = job.id, idx = job.next, title = t.topic, slug = "", status = "failed", error = clamp(e.message, 120), updatedAt = System.currentTimeMillis(), data = AppJson.encodeToString(Topic.serializer(), t), siteId = site.id))
                 }
                 job = job.copy(next = job.next + 1, done = job.done + if (ok) 1 else 0, failed = job.failed + if (ok || isDup) 0 else 1)

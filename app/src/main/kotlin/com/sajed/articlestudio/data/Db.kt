@@ -17,11 +17,15 @@ data class ArticleRow(
     val status: String, val words: Int, val provider: String, val error: String,
     @ColumnInfo(name = "updated_at") val updatedAt: Long, val quality: Int, @ColumnInfo(name = "site_id") val siteId: String,
     @ColumnInfo(name = "remote_url") val remoteUrl: String,
+    @ColumnInfo(name = "published_at") val publishedAt: Long = 0,
 )
+
+/** مقال منشور بلا موعد معروف (لملء التواريخ). */
+data class DateGap(val id: Long, val siteId: String, val remoteUrl: String)
 
 @Dao
 interface ArticleDao {
-    @Query("SELECT id, job_id, idx, title, labels, status, words, provider, error, updated_at, quality, site_id, remote_url FROM articles ORDER BY job_id DESC, idx ASC")
+    @Query("SELECT id, job_id, idx, title, labels, status, words, provider, error, updated_at, quality, site_id, remote_url, published_at FROM articles ORDER BY job_id DESC, idx ASC")
     fun observeRows(): Flow<List<ArticleRow>>
 
     @Query("SELECT * FROM articles WHERE status = 'ready' AND site_id = :siteId ORDER BY job_id ASC, idx ASC")
@@ -38,6 +42,15 @@ interface ArticleDao {
 
     @Query("UPDATE articles SET remote_url = :url WHERE id = :id")
     suspend fun setRemote(id: Long, url: String)
+
+    @Query("UPDATE articles SET published_at = :at WHERE id = :id")
+    suspend fun setPublished(id: Long, at: Long)
+
+    @Query("SELECT id, site_id AS siteId, remote_url AS remoteUrl FROM articles WHERE remote_url LIKE 'http%' AND published_at = 0 ORDER BY id DESC LIMIT :limit")
+    suspend fun missingDates(limit: Int): List<DateGap>
+
+    @Query("SELECT COUNT(*) FROM articles WHERE remote_url LIKE 'http%' AND published_at = 0")
+    fun observeMissingDates(): Flow<Int>
 
     @Query("SELECT id FROM articles WHERE remote_url != '' AND status != 'failed' AND id NOT IN (SELECT article_id FROM reviews)")
     suspend fun publishedWithoutReview(): List<Long>
@@ -164,10 +177,26 @@ object Migrations {
             db.execSQL("ALTER TABLE share_jobs ADD COLUMN forced INTEGER NOT NULL DEFAULT 0")
         }
     }
-    val ALL: Array<Migration> = arrayOf(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7)
+    val M7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE articles ADD COLUMN published_at INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE share_jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'new'")
+            db.execSQL("ALTER TABLE share_jobs ADD COLUMN round INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE share_jobs ADD COLUMN approval TEXT NOT NULL DEFAULT 'auto'")
+            db.execSQL("ALTER TABLE share_jobs ADD COLUMN post_ref TEXT NOT NULL DEFAULT ''")
+            db.execSQL("DROP INDEX IF EXISTS index_share_jobs_article_id_account_id")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_share_jobs_article_id_account_id_round ON share_jobs (article_id, account_id, round)")
+            db.execSQL("ALTER TABLE social_accounts ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'")
+            db.execSQL("ALTER TABLE social_accounts ADD COLUMN approve_min INTEGER NOT NULL DEFAULT 60")
+            db.execSQL("ALTER TABLE social_accounts ADD COLUMN reshare_per_day INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("CREATE TABLE IF NOT EXISTS share_metrics (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, job_id INTEGER NOT NULL, article_id INTEGER NOT NULL, platform TEXT NOT NULL, likes INTEGER NOT NULL, reposts INTEGER NOT NULL, replies INTEGER NOT NULL, posted_at INTEGER NOT NULL, measured_at INTEGER NOT NULL)")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_share_metrics_job_id ON share_metrics (job_id)")
+        }
+    }
+    val ALL: Array<Migration> = arrayOf(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7, M7_8)
 }
 
-@Database(entities = [ArticleEntity::class, JobEntity::class, ReviewEntity::class, SocialAccountEntity::class, ShareJobEntity::class], version = 7, exportSchema = true)
+@Database(entities = [ArticleEntity::class, JobEntity::class, ReviewEntity::class, SocialAccountEntity::class, ShareJobEntity::class, MetricEntity::class], version = 8, exportSchema = true)
 abstract class AppDb : RoomDatabase() {
     abstract fun articles(): ArticleDao
     abstract fun jobs(): JobDao

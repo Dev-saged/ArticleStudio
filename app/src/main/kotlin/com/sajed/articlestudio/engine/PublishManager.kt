@@ -21,6 +21,7 @@ class PublishManager @Inject constructor(
     private val http: OkHttpClient, private val sites: SiteStore,
     private val arts: ArticleDao, private val auth: GoogleAuth, private val blog: BlogIndex, private val reviews: ReviewStore,
     private val share: com.sajed.articlestudio.social.ShareStore,
+    private val diag: DiagReporter? = null,
 ) {
     fun enabled(site: SiteConfig) = site.pubMode == "google"
 
@@ -35,6 +36,22 @@ class PublishManager @Inject constructor(
             is GoogleAuth.Result.Failure -> null to PublishReport(fatal = r.message)
         }
         else -> null to PublishReport(fatal = "النشر المباشر غير مفعّل لهذا الموقع")
+    }
+
+    /** يملأ مواعيد النشر للمقالات القديمة من بلوجر على دفعات؛ يستأنف من حيث توقف. يعيد عدد ما مُلئ. */
+    suspend fun fillDates(batch: Int = 20): Int {
+        var n = 0
+        val gaps = arts.missingDates(batch)
+        val pubs = HashMap<String, GooglePublisher?>()
+        for (g in gaps) {
+            val site = sites.get(g.siteId)
+            val p = pubs.getOrPut(site.id) { if (site.pubMode == "google") (build(site).first as? GooglePublisher) else null }
+            if (p == null) continue
+            val at = try { p.publishedOf(g.remoteUrl) } catch (e: CancellationException) { throw e } catch (e: Exception) { null } ?: break
+            arts.setPublished(g.id, if (at > 0) at else -1); n++
+            delay(250)
+        }
+        return n
     }
 
     suspend fun test(site: SiteConfig): Result<String> {
@@ -58,9 +75,14 @@ class PublishManager @Inject constructor(
             try {
                 val r = p.publish(e.item, state, recheck)
                 ok++; if (r.url.isNotEmpty()) urls += r.url
-                (e.articleId ?: local?.id)?.let { arts.setRemote(it, r.url.ifEmpty { "published" }); runCatching { reviews.record(it) }; if (r.url.startsWith("http")) runCatching { share.enqueue(it, site.id, r.url, e.item.title, e.item.at, state) } }
+                val pubAt = r.published.takeIf { it > 0 } ?: (if (state == PubState.Scheduled) e.item.at?.toEpochMilli() else null) ?: System.currentTimeMillis()
+                (e.articleId ?: local?.id)?.let {
+                    arts.setRemote(it, r.url.ifEmpty { "published" }); if (state != PubState.Draft) arts.setPublished(it, pubAt); runCatching { reviews.record(it) }
+                    if (r.url.startsWith("http")) runCatching { share.enqueue(it, site.id, r.url, e.item.title, if (state == PubState.Scheduled) java.time.Instant.ofEpochMilli(pubAt) else e.item.at, state) }
+                }
                 if (i < entries.lastIndex) delay(400)
             } catch (x: CancellationException) { throw x } catch (x: PublishException) {
+                runCatching { diag?.record("blogger", if (x.auth) "auth" else "publish", x.message.orEmpty(), site.url, e.item.title) }
                 if (x.auth) return PublishReport(ok, skipped, failed + "${e.item.title}: ${x.message}", urls, state, fatal = x.message)
                 failed += "${e.item.title}: ${x.message}"
             } catch (x: Exception) { failed += "${e.item.title}: ${clamp(x.message, 80)}" }

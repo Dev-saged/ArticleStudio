@@ -131,7 +131,7 @@ private fun open(c: Context, url: String) = runCatching { c.startActivity(Intent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProvidersScreen(vm: ProvidersViewModel = hiltViewModel()) {
+fun ProvidersScreen(onBack: () -> Unit = {}, vm: ProvidersViewModel = hiltViewModel()) {
     val list by vm.list.collectAsStateWithLifecycle()
     val note by vm.note.collectAsStateWithLifecycle()
     val c = AppTheme.colors
@@ -151,8 +151,9 @@ fun ProvidersScreen(vm: ProvidersViewModel = hiltViewModel()) {
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item("t") { Text("المزودون", style = MaterialTheme.typography.headlineLarge, color = c.text) }
+    Column(Modifier.fillMaxSize()) {
+    com.sajed.articlestudio.ui.pipe.PTop("المزودون", "مفاتيح الكتابة ومصادر الصور؛ يُختار الأسرع والأنجح تلقائياً", onBack)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item("sum") {
             val ready = list.count { it.ready }
             Panel(Modifier.fillMaxWidth()) {
@@ -218,6 +219,7 @@ fun ProvidersScreen(vm: ProvidersViewModel = hiltViewModel()) {
         
             }
         }
+    }
     }
 
     editing?.let { p ->

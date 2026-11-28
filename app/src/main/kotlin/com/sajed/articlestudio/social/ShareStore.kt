@@ -28,7 +28,11 @@ import kotlin.random.Random
 @Singleton
 class ShareStore @Inject constructor(
     @ApplicationContext private val ctx: Context, private val dao: SocialDao, private val sites: SiteStore, private val secrets: SecretStore, private val arts: ArticleDao,
+    private val perf: com.sajed.articlestudio.engine.Performance? = null,
 ) {
+    private val zone get() = java.time.ZoneId.systemDefault()
+    private fun approvalOf(a: SocialAccountEntity) = if (a.mode == "approve") "pending" else "auto"
+
     val accounts = dao.observeAccounts()
     val jobs = dao.observeJobs()
     val marks = dao.observeMarks()
@@ -56,7 +60,8 @@ class ShareStore @Inject constructor(
                 val site = sites.get(c.siteId)
                 if (!site.share || PubState.of(site.pubState) == PubState.Draft) continue
                 if (a.siteIds.isNotBlank() && c.siteId !in a.siteIds.split(",")) continue
-                if (dao.insertJob(ShareJobEntity(articleId = c.id, siteId = c.siteId, accountId = a.id, platform = a.platform, url = c.remoteUrl, title = c.title, runAt = now + r.nextLong(60_000L, 4 * 60_000L), createdAt = now)) > 0) { n++; left-- }
+                val at = if (smartOn(a.platform)) Scheduler.slot(now + 60_000L, preferredHours(a.platform), a.winFrom, a.winTo, a.gapMin, dao.pendingTimes(a.id), zone, r) else now + r.nextLong(60_000L, 4 * 60_000L)
+                if (dao.insertJob(ShareJobEntity(articleId = c.id, siteId = c.siteId, accountId = a.id, platform = a.platform, url = c.remoteUrl, title = c.title, runAt = at, createdAt = now, approval = approvalOf(a))) > 0) { n++; left-- }
             }
         }
         if (n > 0) runCatching { ShareScheduler.kick(ctx, 60_000L) }
@@ -71,7 +76,7 @@ class ShareStore @Inject constructor(
         for (a in dao.accounts()) {
             if (!a.enabled || (a.siteIds.isNotBlank() && c.siteId !in a.siteIds.split(","))) continue
             val j = existing[a.id]
-            if (j == null) { if (dao.insertJob(ShareJobEntity(articleId = c.id, siteId = c.siteId, accountId = a.id, platform = a.platform, url = c.remoteUrl, title = c.title, runAt = now, createdAt = now)) > 0) n++ }
+            if (j == null) { if (dao.insertJob(ShareJobEntity(articleId = c.id, siteId = c.siteId, accountId = a.id, platform = a.platform, url = c.remoteUrl, title = c.title, runAt = now, createdAt = now, approval = "approved")) > 0) n++ }
             else if (j.status == "failed" || j.status == "skipped" || j.status == "needs_you") { dao.updateJob(j.copy(status = "pending", runAt = now, error = "", attempts = 0)); n++ }
         }
         if (n > 0) runCatching { ShareScheduler.kick(ctx, 0) }
@@ -94,7 +99,7 @@ class ShareStore @Inject constructor(
             if (!a.enabled || (a.siteIds.isNotBlank() && siteId !in a.siteIds.split(","))) continue
             val base = if (state == PubState.Scheduled) (publishAt?.toEpochMilli() ?: now) + 5 * 60_000L else now
             val at = base + r.nextLong(2 * 60_000L, 8 * 60_000L)
-            if (dao.insertJob(ShareJobEntity(articleId = articleId, siteId = siteId, accountId = a.id, platform = a.platform, url = url, title = title, runAt = at, createdAt = now)) > 0) n++
+            if (dao.insertJob(ShareJobEntity(articleId = articleId, siteId = siteId, accountId = a.id, platform = a.platform, url = url, title = title, runAt = at, createdAt = now, approval = approvalOf(a))) > 0) n++
         }
         if (n > 0) runCatching { ShareScheduler.kick(ctx, 2 * 60_000L) }
         return n
@@ -113,7 +118,57 @@ class ShareStore @Inject constructor(
     }
 
     suspend fun update(a: SocialAccountEntity) = dao.upsertAccount(a.copy(
-        label = a.label.trim().take(40), dailyCap = a.dailyCap.coerceIn(1, 20), gapMin = a.gapMin.coerceIn(1, 720), winFrom = a.winFrom.coerceIn(0, 24), winTo = a.winTo.coerceIn(0, 24)))
+        label = a.label.trim().take(40), dailyCap = a.dailyCap.coerceIn(1, 20), gapMin = a.gapMin.coerceIn(1, 720), winFrom = a.winFrom.coerceIn(0, 24), winTo = a.winTo.coerceIn(0, 24),
+        approveMin = a.approveMin.coerceIn(0, 1440), resharePerDay = a.resharePerDay.coerceIn(0, 5), mode = if (a.mode == "approve") "approve" else "auto"))
+
+    // ── الجدولة الموزونة ──
+    private val _smart = MutableStateFlow(Platforms.all.associate { it.id to prefs.getBoolean("smart.${it.id}", true) })
+    /** لكل منصة: هل يُجدول القديم والمعاد على ساعات النشاط (true) أم فوراً داخل نافذتك (false). */
+    val smart: StateFlow<Map<String, Boolean>> = _smart.asStateFlow()
+    fun setSmart(platform: String, on: Boolean) { prefs.edit().putBoolean("smart.$platform", on).apply(); _smart.value = _smart.value + (platform to on) }
+    private fun smartOn(p: String) = _smart.value[p] != false
+    private suspend fun learned(p: String) = Metrics.byHour(dao.metrics(), p, zone)
+    private suspend fun preferredHours(p: String): List<Int> { val (m, n) = learned(p); return Scheduler.hours(p, m, n) }
+    suspend fun explainSchedule(p: String): String { val (m, n) = learned(p); return Scheduler.explain(p, m, n, Platforms.of(p)?.name.orEmpty()) }
+
+    // ── الاعتماد ──
+    /** يعتمد كل منشورات المقال المنتظرة اعتماداً وينشرها الآن. */
+    suspend fun approveArticle(articleId: Long, now: Long = System.currentTimeMillis()): Int = dao.approveArticle(articleId, now).also { if (it > 0) runCatching { ShareScheduler.kick(ctx, 0) } }
+
+    // ── إعادة نشر المقالات الدائمة ──
+    /**
+     * يضيف لكل حساب حتى حصته اليومية من المقالات الدائمة: بعد 45 يوماً من نشرها ومن آخر مشاركة لها على الحساب،
+     * وبحد 3 إعادات للمقال، الأعلى أداءً أولاً. لا تُحسب من السقف اليومي للجديد.
+     */
+    suspend fun reshareTick(now: Long = System.currentTimeMillis(), r: Random = Random): Int {
+        if (!_backfill.value) return 0
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        val pool = dao.evergreen()
+        if (pool.isEmpty()) return 0
+        val scores = runCatching { perf?.articleScores() }.getOrNull().orEmpty()
+        val ordered = pool.sortedWith(compareByDescending<com.sajed.articlestudio.data.EvergreenRow> { scores[it.id] ?: 0.0 }.thenBy { it.publishedAt })
+        var n = 0
+        for (a in dao.accounts()) {
+            if (!a.enabled || a.status == "needs_login" || a.resharePerDay <= 0) continue
+            var left = a.resharePerDay - dao.reshareSince(a.id, today)
+            for (c in ordered) {
+                if (left <= 0) break
+                if (now - c.publishedAt < RESHARE_AFTER) continue
+                val site = sites.get(c.siteId)
+                if (!site.share || PubState.of(site.pubState) == PubState.Draft) continue
+                if (a.siteIds.isNotBlank() && c.siteId !in a.siteIds.split(",")) continue
+                val prev = dao.sharesOf(c.id, a.id)
+                if (prev.isEmpty() || prev.any { it.status == "pending" || it.status == "running" }) continue
+                if (prev.count { it.kind == "reshare" } >= MAX_RESHARES) continue
+                if (now - prev.maxOf { maxOf(it.doneAt, it.createdAt) } < RESHARE_AFTER) continue
+                val at = Scheduler.slot(now + 60_000L, preferredHours(a.platform), a.winFrom, a.winTo, a.gapMin, dao.pendingTimes(a.id), zone, r)
+                val round = prev.maxOf { it.round } + 1
+                if (dao.insertJob(ShareJobEntity(articleId = c.id, siteId = c.siteId, accountId = a.id, platform = a.platform, url = c.remoteUrl, title = c.title, runAt = at, createdAt = now, kind = "reshare", round = round, approval = approvalOf(a))) > 0) { n++; left-- }
+            }
+        }
+        if (n > 0) runCatching { ShareScheduler.kick(ctx, 60_000L) }
+        return n
+    }
 
     suspend fun remove(id: String) { dao.deleteJobsOf(id); dao.deleteAccount(id); secrets.put("soc.$id", ""); secrets.put("soc.cookies.$id", "") }
 
@@ -125,7 +180,7 @@ class ShareStore @Inject constructor(
     suspend fun publishNow(jobId: Long, now: Long = System.currentTimeMillis()): Boolean {
         val j = dao.job(jobId) ?: return false
         if (j.status == "done" || j.status == "running") return false
-        dao.updateJob(j.copy(status = "pending", runAt = now, error = "", attempts = 0, forced = true))
+        dao.updateJob(j.copy(status = "pending", runAt = now, error = "", attempts = 0, forced = true, approval = "approved"))
         runCatching { ShareScheduler.kick(ctx, 0) }
         return true
     }
@@ -142,7 +197,7 @@ class ShareStore @Inject constructor(
     suspend fun publishAll(platform: String, gapMin: Int, now: Long = System.currentTimeMillis()): Int {
         val m = gapMin.coerceIn(1, 120); setGap(platform, m)
         val list = dao.toPublish(platform)
-        list.forEachIndexed { i, j -> dao.updateJob(j.copy(status = "pending", runAt = now + i * m * 60_000L, error = "", attempts = 0, forced = true)) }
+        list.forEachIndexed { i, j -> dao.updateJob(j.copy(status = "pending", runAt = now + i * m * 60_000L, error = "", attempts = 0, forced = true, approval = "approved")) }
         if (list.isNotEmpty()) runCatching { ShareScheduler.kick(ctx, 0) }
         return list.size
     }
@@ -164,5 +219,5 @@ class ShareStore @Inject constructor(
 
     suspend fun skip(jobId: Long) { dao.job(jobId)?.let { dao.updateJob(it.copy(status = "skipped")) } }
 
-    companion object { const val PAGE = 20 }
+    companion object { const val PAGE = 20; const val RESHARE_AFTER = 45L * 24 * 3_600_000; const val MAX_RESHARES = 3 }
 }

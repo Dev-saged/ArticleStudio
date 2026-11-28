@@ -20,6 +20,9 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+        <receiver
+            android:name=".social.ShareActionReceiver"
+            android:exported="false" />
         <service
             android:name=".engine.GenerationService"
             android:exported="false"

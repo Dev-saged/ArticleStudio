@@ -43,11 +43,11 @@ fun Modifier.focusRing(src: MutableInteractionSource, shape: RoundedCornerShape)
 @Composable
 fun IconBtn(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = AppTheme.colors
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(15.dp)
     val src = remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
     Box(
-        modifier.size(44.dp).background(c.surface, shape).border(BorderStroke(1.5.dp, c.line), shape)
+        modifier.size(44.dp).background(c.surface, shape).border(BorderStroke(1.dp, c.line), shape)
             .focusRing(src, shape)
             .clickable(src, androidx.compose.material3.ripple(), role = Role.Button, onClickLabel = label) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick()
@@ -61,10 +61,11 @@ fun PrimaryButton(text: String, icon: ImageVector, onClick: () -> Unit, modifier
     val shape = RoundedCornerShape(18.dp)
     val src = remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
-    val ink = Color(0xFF1B1405)
+    val ink = Color.White
+    val red = AppTheme.colors.red
     Row(
-        modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp).alpha(if (enabled) 1f else 0.5f)
-            .background(Brush.linearGradient(listOf(Color(0xFFFFD35C), Color(0xFFE8A026))), shape)
+        modifier.fillMaxWidth().defaultMinSize(minHeight = 54.dp).alpha(if (enabled) 1f else 0.5f)
+            .background(Brush.verticalGradient(listOf(red, red.copy(alpha = .86f))), shape)
             .focusRing(src, shape)
             .clickable(src, androidx.compose.material3.ripple(color = ink), enabled = enabled, role = Role.Button) {
                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick); onClick()
@@ -81,24 +82,24 @@ fun PrimaryButton(text: String, icon: ImageVector, onClick: () -> Unit, modifier
 @Composable
 fun AppChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = AppTheme.colors
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(13.dp)
     val src = remember { MutableInteractionSource() }
     Box(
         modifier.defaultMinSize(minHeight = 44.dp)
-            .background(if (selected) c.gold.copy(alpha = 0.14f) else Color.Transparent, shape)
-            .border(1.5.dp, if (selected) c.goldText else c.line, shape)
+            .background(if (selected) c.text else Color.Transparent, shape)
+            .border(1.dp, if (selected) c.text else c.line, shape)
             .focusRing(src, shape)
             .clickable(src, androidx.compose.material3.ripple(), role = Role.Tab, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = if (selected) c.goldText else c.text) }
+    ) { Text(text, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = if (selected) c.bg else c.text) }
 }
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val c = AppTheme.colors
-    val shape = RoundedCornerShape(16.dp)
-    Box(modifier.background(c.surface, shape).border(1.5.dp, c.line, shape).padding(horizontal = 12.dp, vertical = 9.dp)) { content() }
+    val shape = RoundedCornerShape(22.dp)
+    Box(modifier.background(Brush.verticalGradient(listOf(c.surface, c.surface.copy(alpha = .86f))), shape).border(1.dp, c.line, shape).padding(horizontal = 14.dp, vertical = 11.dp)) { content() }
 }
 
 @Composable

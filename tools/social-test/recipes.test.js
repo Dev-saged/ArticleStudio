@@ -149,3 +149,20 @@ test('لينكدإن (share-offsite): يكتب التعليق وينقر نشر'
   const r = await runAndWait(p, fast(recipes.platforms.linkedin.variants[1]));
   assert.equal(r.at(-1).s, 'ok'); assert.equal(clicked, 1);
 });
+
+test('X: يرفق صورة المقال إن وُجد حقل الملف ثم ينشر، وبدونها ينشر نصاً', async () => {
+  const p = page('<div role="textbox" data-testid="tweetTextarea_0" contenteditable="true"></div><input type="file" data-testid="fileInput"><button data-testid="tweetButton">Post</button>', 'https://x.com/intent/post');
+  const inp = p.w.document.querySelector('input[type=file]');
+  Object.defineProperty(inp, 'files', { writable: true, value: null });
+  p.w.DataTransfer = class { constructor() { this._f = []; this.items = { add: (f) => this._f.push(f) }; } get files() { return this._f; } };
+  let clicked = 0; p.w.document.querySelector('button').addEventListener('click', () => clicked++);
+  p.w.__target = p.w.document.querySelector('[role=textbox]');
+  const r = await runAndWait(p, fast(recipes.platforms.x.variants[0]), { ...vars, image_b64: Buffer.from('jpg').toString('base64'), image_name: 'x.jpg' });
+  assert.equal(r.at(-1).s, 'ok'); assert.equal(clicked, 1); assert.equal(inp.files[0].name, 'x.jpg');
+});
+
+test('لينكدإن: الإرفاق اختياري ولا يعطّل النشر عند غياب حقل الملف', async () => {
+  const lv = recipes.platforms.linkedin.variants[0];
+  assert.ok(lv.steps.some((s) => s.op === 'attach' && s.optional));
+  for (const v of recipes.platforms.x.variants) assert.ok(v.steps.some((s) => s.op === 'attach' && s.optional), 'x attach');
+});

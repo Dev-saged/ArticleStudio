@@ -57,7 +57,6 @@ import com.sajed.articlestudio.ui.LiveStatus
 import com.sajed.articlestudio.ui.home.HomeViewModel
 import com.sajed.articlestudio.ui.icons.Icons
 import com.sajed.articlestudio.ui.pipe.ArticlesHub
-import com.sajed.articlestudio.ui.pipe.BackStrip
 import com.sajed.articlestudio.ui.pipe.MoreScreen
 import com.sajed.articlestudio.ui.pipe.NeedsScreen
 import com.sajed.articlestudio.ui.pipe.PipeHome
@@ -78,7 +77,7 @@ private class Tab(val route: String, val match: String, val label: String, val i
 
 private val TABS = listOf(
     Tab("line", "line", "الخط", Icons.Layers),
-    Tab("articles?f=all", "articles?f={f}", "المقالات", Icons.Articles),
+    Tab("articles?f=all", "articles?f={f}&open={open}", "المقالات", Icons.Articles),
     Tab("platforms?add=false", "platforms?add={add}", "المنصات", Icons.Share),
     Tab("more", "more", "المزيد", Icons.Grid),
 )
@@ -105,6 +104,9 @@ fun AppNav(live: LiveStatus, onToggleTheme: () -> Unit) {
         }
     }
 
+    val link by com.sajed.articlestudio.DeepLink.article.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(link) { link?.let { id -> com.sajed.articlestudio.DeepLink.article.value = null; nav.navigate("articles?f=all&open=$id") { launchSingleTop = true } } }
+
     val edge = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     AmbientBackground {
         Column(Modifier.fillMaxSize().imePadding().windowInsetsPadding(edge.only(WindowInsetsSides.Horizontal))) {
@@ -117,8 +119,8 @@ fun AppNav(live: LiveStatus, onToggleTheme: () -> Unit) {
                     popEnterTransition = { fadeIn(tween(160)) }, popExitTransition = { fadeOut(tween(100)) },
                 ) {
                     composable("line") { PipeHome(home, pipe, go, onArticles = { f -> nav.tab("articles?f=$f") }, onPlatforms = { nav.tab("platforms?add=false") }) }
-                    composable("articles?f={f}", listOf(navArgument("f") { type = NavType.StringType; defaultValue = "all" })) { e ->
-                        ArticlesHub(e.arguments?.getString("f").orEmpty(), onPublishScreen = { nav.navigate("publish") })
+                    composable("articles?f={f}&open={open}", listOf(navArgument("f") { type = NavType.StringType; defaultValue = "all" }, navArgument("open") { type = NavType.LongType; defaultValue = -1L })) { e ->
+                        ArticlesHub(e.arguments?.getString("f").orEmpty(), onPublishScreen = { nav.navigate("publish") }, openId = e.arguments?.getLong("open")?.takeIf { it > 0 }, onOpened = { e.arguments?.putLong("open", -1L) })
                     }
                     composable("platforms?add={add}", listOf(navArgument("add") { type = NavType.BoolType; defaultValue = false })) { e ->
                         PlatformsHub(pipe, go, e.arguments?.getBoolean("add") == true)
@@ -131,10 +133,10 @@ fun AppNav(live: LiveStatus, onToggleTheme: () -> Unit) {
                     }
                     composable("plat/{id}/settings") { e -> PlatformSettings(e.arguments?.getString("id").orEmpty(), go, back) }
                     composable("login/{id}") { e -> SocialLoginScreen(e.arguments?.getString("id").orEmpty(), onDone = back) }
-                    composable("sites") { BackStrip(back) { SitesScreen(onGenerate = { nav.tab("line") }) } }
-                    composable("providers") { BackStrip(back) { ProvidersScreen() } }
-                    composable("publish") { BackStrip(back) { ExportScreen() } }
-                    composable("insights") { Box(Modifier.padding(bottom = 84.dp)) { InsightsScreen(onBack = back) } }
+                    composable("sites") { SitesScreen(onGenerate = { nav.tab("line") }, onBack = back) }
+                    composable("providers") { ProvidersScreen(onBack = back) }
+                    composable("publish") { ExportScreen(onBack = back) }
+                    composable("insights") { InsightsScreen(onBack = back) }
                     composable("test") { SelfTestScreen(back) }
                 }
                 if (route != "test" && route?.startsWith("login/") != true) PillNav(route, Modifier.align(Alignment.BottomCenter)) { nav.tab(it) }
