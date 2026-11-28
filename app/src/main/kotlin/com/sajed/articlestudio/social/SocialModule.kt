@@ -13,8 +13,8 @@ import javax.inject.Singleton
 object SocialModule {
     @Provides @Singleton fun runner(
         dao: com.sajed.articlestudio.data.SocialDao, arts: com.sajed.articlestudio.data.ArticleDao, writer: ShareWriter, web: WebSessionPublisher,
-        tg: TelegramPublisher, bs: BlueskyPublisher, notifier: ShareNotifier, bus: com.sajed.articlestudio.engine.RunBus, media: ShareMedia,
-    ) = ShareRunner(dao, arts, writer, { a -> when (a.platform) { "telegram" -> tg; "bluesky" -> bs; else -> web } }, notifier, bus, media)
+        tg: TelegramPublisher, bs: BlueskyPublisher, notifier: ShareNotifier, bus: com.sajed.articlestudio.engine.RunBus, media: ShareMedia, diag: com.sajed.articlestudio.engine.DiagReporter,
+    ) = ShareRunner(dao, arts, writer, { a -> when (a.platform) { "telegram" -> tg; "bluesky" -> bs; else -> web } }, notifier, bus, media) { p, e, t -> diag.recordShare(p, e.code, e.message.orEmpty(), e.diag, t) }
 
     @Provides @Singleton fun telegram(http: OkHttpClient, s: SecretStore) = TelegramPublisher(http, s)
     @Provides @Singleton fun bluesky(http: OkHttpClient, s: SecretStore) = BlueskyPublisher(http, s)

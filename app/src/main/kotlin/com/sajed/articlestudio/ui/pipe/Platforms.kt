@@ -144,7 +144,7 @@ fun PlatformPage(platform: String, initialTab: Int, pipe: PipeViewModel, go: (St
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     PNum(waiting, 38)
-                    Text(if (waiting > 0) "منتظرة · تنتهي نحو ${hm(System.currentTimeMillis() + waiting.toLong() * gap * 60_000L).ltr()}" else "لا منشورات منتظرة", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    Text(if (waiting > 0) "منتظرة · تنتهي نحو ${hm(System.currentTimeMillis() + (waiting - 1).coerceAtLeast(0).toLong() * gap * 60_000L).ltr()}" else "لا منشورات منتظرة", style = MaterialTheme.typography.bodySmall, color = c.muted)
                     if (sum?.loginNeeded == true) Text("سجّل الدخول من الإعدادات ليستأنف النشر", style = MaterialTheme.typography.bodySmall, color = c.red)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp), horizontalAlignment = Alignment.End) {

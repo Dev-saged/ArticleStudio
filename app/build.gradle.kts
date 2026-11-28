@@ -84,5 +84,7 @@ dependencies {
     testImplementation(libs.compose.ui.test)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.hilt.testing)
+    kspTest(libs.hilt.compiler)
     debugImplementation(libs.compose.ui.manifest)
 }

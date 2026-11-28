@@ -39,7 +39,7 @@ object ShareScheduler {
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
-interface ShareEntry { fun shareRunner(): ShareRunner; fun shareDao(): SocialDao; fun shareNotifier(): ShareNotifier; fun shareStore(): ShareStore }
+interface ShareEntry { fun shareRunner(): ShareRunner; fun shareDao(): SocialDao; fun shareNotifier(): ShareNotifier; fun shareStore(): ShareStore; fun shareDiag(): com.sajed.articlestudio.engine.DiagReporter }
 
 class ShareWorker(private val ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
     override suspend fun doWork(): Result {
@@ -58,6 +58,7 @@ class ShareWorker(private val ctx: Context, p: WorkerParameters) : CoroutineWork
                 if (wait > 0) kotlinx.coroutines.delay(wait)
             }
         }
+        runCatching { e.shareDiag().flush() }
         e.shareDao().nextRunAt()?.let { next -> runCatching { ShareScheduler.kick(ctx, (next - System.currentTimeMillis()).coerceAtLeast(60_000L)) } }
         return Result.success()
     }

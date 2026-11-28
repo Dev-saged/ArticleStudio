@@ -63,6 +63,8 @@ fun PipeHome(home: HomeViewModel, pipe: PipeViewModel, go: (String) -> Unit, onA
     var genOpen by remember { mutableStateOf(false) }
     var siteOpen by remember { mutableStateOf(false) }
     val site = sitesList.firstOrNull { it.id == active } ?: sitesList.firstOrNull()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { pipe.checkBackground(ctx); onPauseOrDispose {} }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
         item("top") {
@@ -232,7 +234,7 @@ fun RunScreen(home: HomeViewModel, onBack: () -> Unit) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     PRing(s.progress, 80.dp, 6.dp, c.red, "${(s.progress * 100).toInt()}%")
                     Column {
-                        Row(verticalAlignment = Alignment.Bottom) { PNum(s.done, 36); Text("/${s.shownTotal}".ltr(), style = MaterialTheme.typography.titleMedium, color = c.muted) }
+                        PNum("${s.done}/${s.shownTotal}", 36)
                         Text(if (s.running) "مقالات · المتبقي نحو ${s.etaMin} دقيقة" else if (s.resumable) "متوقف · اضغط تشغيل للاستئناف" else "لا تشغيل الآن", style = MaterialTheme.typography.bodySmall, color = c.muted)
                     }
                 }
@@ -269,24 +271,44 @@ fun RunScreen(home: HomeViewModel, onBack: () -> Unit) {
 fun NeedsScreen(pipe: PipeViewModel, home: HomeViewModel, go: (String) -> Unit, onBack: () -> Unit) {
     val o by pipe.overview.collectAsStateWithLifecycle()
     val s by home.ui.collectAsStateWithLifecycle()
+    val crashes by pipe.diag.crashes.collectAsStateWithLifecycle()
     val c = AppTheme.colors
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var crashOpen by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { pipe.checkBackground(ctx); onPauseOrDispose {} }
+    if (crashOpen && crashes.isNotEmpty()) PSheet({ crashOpen = false }, "تفاصيل التوقف المفاجئ", "يُرفع نص الخطأ تلقائياً إلى GitHub (فرع app-backup، مجلد diag) لأصلح السبب؛ لا يحوي مفاتيح أو كلمات مرور.") {
+        crashes.take(3).forEach { cr ->
+            PCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Text(cr.title, Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp), style = MaterialTheme.typography.bodyMedium, color = c.red)
+                Text(cr.text.take(1800), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp), color = c.muted)
+            }
+        }
+        VSpace(12)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PGhost("نسخ النص", Icons.Copy, { (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("crash", crashes.first().text)) }, Modifier.weight(1f))
+            PGhost("تمّ، إخفاء", Icons.Check, { pipe.diag.acknowledge(); crashOpen = false }, Modifier.weight(1f))
+        }
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
         item { PTop("يحتاجك", "كل ما يتطلب قراراً في مكان واحد", onBack) }
         item { Box(Modifier.padding(horizontal = 16.dp)) { UpdateCard(pipe.updater) } }
-        if (o.needs.isEmpty()) item { PEmpty("كل شيء على ما يرام", "لا حسابات تحتاج دخولاً، ولا منشورات متوقفة.", Icons.Check) }
+        if (o.needs.isEmpty()) item { PEmpty("كل شيء على ما يرام", "لا حسابات تحتاج دخولاً، ولا منشورات متوقفة، ولا أعطال.", Icons.Check) }
         else item {
             PGroup(Modifier.padding(top = 6.dp)) {
                 o.needs.forEachIndexed { i, n ->
                     if (i > 0) PDivider()
                     val (icon, tint, label, route) = when (n.kind) {
+                        "crash" -> Quad(Icons.Warning, c.red, "عرض", "#crash")
+                        "background" -> Quad(Icons.Shield, c.goldText, "اسمح", "#bg")
                         "login" -> Quad(Icons.Key, c.red, "افتح", "plat/${n.ref}/settings")
                         "share" -> Quad(Icons.Warning, c.red, "راجع", "plat/${n.ref}?tab=1")
                         "stuck" -> Quad(Icons.Export, c.red, "انشر", "publish")
                         "update" -> Quad(Icons.Export, c.goldText, "حدّث", "")
                         else -> Quad(Icons.Star, c.goldText, "قيّم", "insights")
                     }
-                    PRow(n.title, n.sub, if (route.isEmpty()) null else ({ go(route) }), lead = { PLogo(icon, tint) },
-                        trail = { if (route.isNotEmpty()) PPill(label, null, { go(route) }, primary = false) }, chevron = false)
+                    val act: () -> Unit = { when (route) { "#crash" -> crashOpen = true; "#bg" -> Background.request(ctx); else -> go(route) } }
+                    PRow(n.title, n.sub, if (route.isEmpty()) null else act, lead = { PLogo(icon, tint) },
+                        trail = { if (route.isNotEmpty()) PPill(label, null, act, primary = false) }, chevron = false)
                 }
             }
         }

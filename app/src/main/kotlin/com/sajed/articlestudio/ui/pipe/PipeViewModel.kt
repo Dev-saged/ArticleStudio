@@ -5,7 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.sajed.articlestudio.data.ArticleDao
 import com.sajed.articlestudio.data.ReviewDao
 import com.sajed.articlestudio.data.SocialAccountEntity
+import android.content.Context
+import com.sajed.articlestudio.engine.DiagReporter
 import com.sajed.articlestudio.engine.SiteStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import com.sajed.articlestudio.engine.UpdatePhase
 import com.sajed.articlestudio.engine.Updater
 import com.sajed.articlestudio.social.Platforms
@@ -36,8 +40,18 @@ data class Overview(
 
 @HiltViewModel
 class PipeViewModel @Inject constructor(
-    arts: ArticleDao, reviews: ReviewDao, private val share: ShareStore, val sites: SiteStore, val updater: Updater,
+    arts: ArticleDao, reviews: ReviewDao, private val share: ShareStore, val sites: SiteStore, val updater: Updater, val diag: DiagReporter,
 ) : ViewModel() {
+    /** هل التطبيق مستثنى من توفير البطارية؟ يُحدَّث عند العودة للتطبيق. */
+    val bgOk = MutableStateFlow(true)
+    fun checkBackground(ctx: Context) { bgOk.value = Background.exempt(ctx) }
+    val diagMsg = MutableStateFlow("")
+    fun flushDiag() = viewModelScope.launch {
+        val before = diag.pending
+        val n = runCatching { diag.flush() }.getOrDefault(0)
+        diagMsg.value = when { before == 0 -> "لا تقارير معلّقة"; n == 0 -> "تعذّر الرفع: تأكد من توكن GitHub في «المزودون»"; else -> "رُفع $n تقرير إلى GitHub" }
+    }
+
     private val zone = ZoneId.systemDefault()
     private val weekStart = LocalDate.now().minusDays(6).atStartOfDay(zone).toInstant().toEpochMilli()
 
@@ -47,7 +61,8 @@ class PipeViewModel @Inject constructor(
         combine(rows, sites.activeId) { r, sid -> r.filter { it.siteId == sid } },
         combine(share.stats, share.accounts, share.doneSince(weekStart)) { s, a, d -> Triple(s, a, d) },
         combine(share.needs, updater.ui, reviews.observeAll()) { n, u, rv -> Triple(n, u, rv) },
-    ) { mine, (stats, accounts, done), (needJobs, upd, rv) ->
+        combine(diag.crashes, bgOk) { cr, bg -> cr to bg },
+    ) { mine, (stats, accounts, done), (needJobs, upd, rv), (crashes, bg) ->
         val today = LocalDate.now().atStartOfDay(zone).toInstant().toEpochMilli()
         val day = { t: Long -> ((t - weekStart) / 86_400_000L).toInt().coerceIn(0, 6) }
         val ids = (Platforms.all.map { it.id }).filter { p -> accounts.any { it.platform == p } || stats.any { it.platform == p } }
@@ -58,6 +73,8 @@ class PipeViewModel @Inject constructor(
                 ps.filter { it.status == "done" }.sumOf { it.n }, ps.firstOrNull { it.status == "pending" }?.next, w.toList(), accounts.filter { it.platform == p })
         }
         val needs = buildList {
+            crashes.firstOrNull()?.let { add(NeedItem("crash", if (crashes.size == 1) "توقف التطبيق مرة بشكل مفاجئ" else "توقف التطبيق ${crashes.size} مرات", it.title.take(90))) }
+            if (!bg && accounts.any { it.enabled }) add(NeedItem("background", "اسمح بالعمل في الخلفية", "حتى لا يؤخر توفير البطارية النشر المجدول و«نشر الكل»"))
             accounts.filter { it.enabled && it.status == "needs_login" }.forEach { add(NeedItem("login", "${Platforms.of(it.platform)?.name}: يلزم تسجيل الدخول", it.label, it.platform)) }
             accounts.filter { it.enabled && it.status == "attention" }.forEach { add(NeedItem("login", "${it.label}: يحتاج ضبطاً", it.statusNote.take(80), it.platform)) }
             val byPlat = needJobs.groupBy { it.platform }
@@ -76,4 +93,17 @@ class PipeViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Overview())
 
     fun setAutoExport(v: Boolean) = sites.upsert(sites.active().copy(autoExport = v))
+}
+
+/** استثناء التطبيق من توفير البطارية ليعمل النشر المجدول في وقته. */
+object Background {
+    fun exempt(ctx: Context): Boolean = runCatching { (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(ctx.packageName) }.getOrDefault(true)
+
+    @android.annotation.SuppressLint("BatteryLife")
+    fun request(ctx: Context) {
+        val direct = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}"))
+        runCatching { ctx.startActivity(direct.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
+            runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
 }

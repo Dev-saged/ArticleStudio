@@ -50,6 +50,10 @@
 - تحقق بصري: `PipeLookTest` (Roborazzi + Robolectric NATIVE) يرسم صوراً في `app/build/outputs/roborazzi/`.
 - النشر: `ua: desktop` في الوصفة يشغّل WebView بمتصفح سطح المكتب 1280×900 (لينكدإن وإنستغرام؛ `PlatformSpec.desktop` لصفحة الدخول أيضاً)؛ لينكدإن 3 نسخ (feed، share-offsite، post/new)؛ `automation.js`: beforeinput ثم insertText ثم لصق ClipboardEvent ثم textContent، وscrollIntoView قبل النقر، و`waitGone` اختياري.
 
+- استقرار v0.18.0: `engine/Diag.kt` (`DiagReporter`: ملتقط انهيار `install()` في `App.onCreate`، `recordShare` من خطاف `ShareRunner.onFailure` لأخطاء ui_changed/login/غير القابلة للإعادة، `flush()` يرفع إلى `app-backup/diag/<يوم>/` بعد كل دورة مشاركة ويومياً وعند الفتح؛ `DiagRules.scrub` يمحو المفاتيح والرموز وكلمات المرور). `social/SessionWatch.kt` (فحص يومي `WatchWorker` 24س يضع needs_login وينبّه؛ أخطاء الشبكة لا تغيّر الحالة). `Background` في PipeViewModel (استثناء البطارية، إذن REQUEST_IGNORE_BATTERY_OPTIMIZATIONS). النسخة الاحتياطية تضم `accounts` (بلا أسرار ولا كوكيز) و`shareGaps` و`backfill`؛ الاستعادة تعيد الحسابات بحالة needs_login.
+- «يحتاجك» يعرض الانهيارات (نافذة نص + نسخ + إخفاء) والعمل في الخلفية؛ «المزيد» فيه تقارير الأعطال (رفع يدوي) وحالة الخلفية.
+- اختبار التشغيل `ScreensRunTest` (Hilt + Robolectric + Roborazzi): يفتح التطبيق الحقيقي ويتنقل بين 16 شاشة بالنقر وينتج صورها في `app/build/outputs/roborazzi/screen_*.png`. `@BindValue SecretStore` بالذاكرة (Keystore غير متاح). Room يسلّم من خيط حقيقي: `settle()` يمزج `Thread.sleep` مع `mainClock`. الرجوع بـ`Espresso.pressBackUnconditionally` (يصل للنوافذ السفلية). لا `performScrollToNode` مع `autoAdvance=false` (يتجمد).
+
 ## Open issues
 - تقويم المقالات (اقترح في التصميم) لم يُنفّذ: لا يُخزَّن موعد النشر على بلوجر لكل مقال.
 - لم تُجرَّب حياً وصفات فيسبوك/X/ثريدز/لينكدإن (محددات تخمينية + `recipe doctor` يسجل أزرار الصفحة عند الفشل).
