@@ -4,7 +4,7 @@
 
 <!-- repomap:auto:start (tools/repomap.py — لا تعدّل يدوياً) -->
 ## Code index (auto)
-> 162 ملفاً · 20061 سطراً. للتفاصيل: Grep باسم الرمز ثم Read بنطاق أسطر، لا تقرأ الملفات الكبيرة كاملة.
+> 163 ملفاً · 20168 سطراً. للتفاصيل: Grep باسم الرمز ثم Read بنطاق أسطر، لا تقرأ الملفات الكبيرة كاملة.
 > الأكبر: 8.json 683 · ShareTest.kt 572 · 7.json 549 · package-lock.json 544 · 6.json 542 · Sites.kt 448 · recipes.json 440 · Articles.kt 418
 
 ### ./
@@ -196,6 +196,7 @@
 - c.html (48)
 ### tools/
 - repomap.py (146): files, symbols, build, main
+- ui_audit.py (107): kt_files, audit, top, render, main
 ### tools/media/
 - build_svgs.py (135): hero, control_room, architecture, providers, features, social
 - common.py (104): font_css, svg, t, rect, backdrop, mark, pill +2
